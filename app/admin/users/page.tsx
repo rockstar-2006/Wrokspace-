@@ -93,7 +93,9 @@ function extractBatch(user: AdminUser): string {
 function UserDetail({ user, onClose }: { user: AdminUser; onClose: () => void }) {
   const toast = useToast();
   const { projects, upsertUser, removeUser, removeProjects } = useAdminData();
-  const owned = projects.filter((p) => p.ownerId === user.uid);
+  const owned = projects.filter(
+    (p) => p.ownerId === user.uid || (Array.isArray(p.memberUids) && p.memberUids.includes(user.uid))
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [suspendOpen, setSuspendOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -383,7 +385,14 @@ function UsersInner() {
 
   const projectCount = useMemo(() => {
     const m = new Map<string, number>();
-    projects.forEach((p) => p.ownerId && m.set(p.ownerId, (m.get(p.ownerId) || 0) + 1));
+    projects.forEach((p) => {
+      if (p.ownerId) m.set(p.ownerId, (m.get(p.ownerId) || 0) + 1);
+      if (Array.isArray(p.memberUids)) {
+        p.memberUids.forEach((uid) => {
+          if (uid && uid !== p.ownerId) m.set(uid, (m.get(uid) || 0) + 1);
+        });
+      }
+    });
     return m;
   }, [projects]);
 

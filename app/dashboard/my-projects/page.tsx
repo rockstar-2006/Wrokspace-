@@ -23,7 +23,7 @@ import ParallaxContainer from "@/components/animations/ParallaxContainer";
 import ProjectReviewTimeline from "@/components/dashboard/ProjectReviewTimeline";
 import { useAuth } from "@/lib/context/AuthContext";
 import { Project } from "@/lib/firebase/types";
-import { FirestoreService } from "@/lib/firebase/firestoreService";
+import { FirestoreService, isUserProjectOwnerOrMember } from "@/lib/firebase/firestoreService";
 import { gsap, Flip, ScrollTrigger } from "@/lib/gsapUtils";
 
 type FilterTab = "All" | "Draft" | "Published" | "Under Review";
@@ -70,7 +70,7 @@ export default function MyProjectsPage() {
         // First check Firestore if UID available
         if (profile?.uid) {
           try {
-            const firestoreProjects = await FirestoreService.getUserProjects(profile.uid);
+            const firestoreProjects = await FirestoreService.getUserProjects(profile.uid, profile);
             if (firestoreProjects && firestoreProjects.length > 0) {
               setMyProjects(firestoreProjects);
               localStorage.setItem(userProjectsKey, JSON.stringify(firestoreProjects));
@@ -86,7 +86,11 @@ export default function MyProjectsPage() {
           localStorage.getItem(userProjectsKey) ||
           localStorage.getItem("projecthub_user_projects");
         if (stored) {
-          setMyProjects(JSON.parse(stored));
+          const list: Project[] = JSON.parse(stored);
+          const userMatching = list.filter((p) =>
+            isUserProjectOwnerOrMember(p, profile?.uid, profile)
+          );
+          setMyProjects(userMatching);
         } else {
           setMyProjects([]);
         }
@@ -98,7 +102,7 @@ export default function MyProjectsPage() {
     };
 
     loadData();
-  }, [profile?.uid]);
+  }, [profile?.uid, profile?.studentCode, profile?.usn]);
 
   const handleDeleteProject = async (id: string, title: string) => {
     if (!window.confirm(`Are you sure you want to delete "${title}"? This cannot be undone.`)) {
@@ -471,6 +475,14 @@ export default function MyProjectsPage() {
                             <span className="text-[11px] font-semibold text-slate-400">
                               {proj.projectType}
                             </span>
+                            <span className="text-slate-300">•</span>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              (!proj.ownerId || proj.ownerId === profile?.uid)
+                                ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                : "bg-cyan-50 text-cyan-700 border border-cyan-200"
+                            }`}>
+                              {(!proj.ownerId || proj.ownerId === profile?.uid) ? "Team Leader" : "Team Contributor"}
+                            </span>
                           </div>
 
                           <h3 className="text-base font-black text-[#0F172A] group-hover:text-indigo-600 transition-colors">
@@ -535,15 +547,17 @@ export default function MyProjectsPage() {
                           <span>Edit</span>
                         </Link>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteProject(proj.id, proj.title)}
-                          disabled={deletingId === proj.id}
-                          className="p-2 rounded-xl border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-50"
-                          title="Delete Project"
-                        >
-                          <Trash2 className={`w-4 h-4 ${deletingId === proj.id ? "animate-spin" : ""}`} />
-                        </button>
+                        {(!proj.ownerId || proj.ownerId === profile?.uid) && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProject(proj.id, proj.title)}
+                            disabled={deletingId === proj.id}
+                            className="p-2 rounded-xl border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-50"
+                            title="Delete Project (Leader only)"
+                          >
+                            <Trash2 className={`w-4 h-4 ${deletingId === proj.id ? "animate-spin" : ""}`} />
+                          </button>
+                        )}
                       </div>
                     </div>
 

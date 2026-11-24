@@ -39,7 +39,7 @@ import {
 import ModernBottomNav from "@/components/dashboard/ModernBottomNav";
 import { Project } from "@/lib/firebase/types";
 import { useAuth } from "@/lib/context/AuthContext";
-import { FirestoreService } from "@/lib/firebase/firestoreService";
+import { FirestoreService, isUserProjectOwnerOrMember } from "@/lib/firebase/firestoreService";
 import SplitTextHeading from "@/components/animations/SplitTextHeading";
 import ScrambleText from "@/components/animations/ScrambleText";
 import TypewriterText from "@/components/animations/TypewriterText";
@@ -224,12 +224,18 @@ export default function SingleProjectDetailsPage() {
     }
   };
 
-  const isOwner =
+  const isLeader =
     Boolean(project) &&
     (user?.uid === project?.ownerId ||
       profile?.uid === project?.ownerId ||
       profile?.studentCode === project?.ownerCode ||
       !project?.ownerId);
+
+  const isMember =
+    Boolean(project) &&
+    (isLeader || isUserProjectOwnerOrMember(project!, user?.uid, profile));
+
+  const isOwner = isLeader;
 
   // Construct gallery list
   const gallery =
@@ -560,7 +566,7 @@ export default function SingleProjectDetailsPage() {
                     </a>
                   ) : null}
 
-                  {isOwner && (
+                  {isMember && (
                     <div className="ml-auto inline-flex items-center gap-2">
                       <Link
                         href={`/dashboard/add-project?edit=${project.id}`}
@@ -570,15 +576,17 @@ export default function SingleProjectDetailsPage() {
                         <FileEdit className="w-3.5 h-3.5" />
                         <span>Edit</span>
                       </Link>
-                      <button
-                        type="button"
-                        onClick={() => setShowDeleteConfirm(true)}
-                        className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold inline-flex items-center gap-1 transition-colors shadow-2xs cursor-pointer"
-                        title="Delete Project"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
-                      </button>
+                      {isLeader && (
+                        <button
+                          type="button"
+                          onClick={() => setShowDeleteConfirm(true)}
+                          className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold inline-flex items-center gap-1 transition-colors shadow-2xs cursor-pointer"
+                          title="Delete Project (Leader only)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

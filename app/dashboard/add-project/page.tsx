@@ -260,6 +260,8 @@ export default function AddNewProjectPage() {
           department: profile.department,
           college: profile.college,
           isLeader: true,
+          uid: profile.uid || user?.uid,
+          email: profile.email || user?.email,
         },
       ]);
     }
@@ -641,6 +643,8 @@ export default function AddNewProjectPage() {
         department: foundStudent.department,
         college: foundStudent.college,
         isLeader: false,
+        uid: foundStudent.uid,
+        email: foundStudent.email,
       },
     ]);
     setFoundStudent(null);
@@ -758,6 +762,34 @@ export default function AddNewProjectPage() {
         teamSize: Math.max(teamMembers.length, 1),
         ownerId: user?.uid || profile.uid || existingProject?.ownerId || "anonymous",
         ownerCode: profile.studentCode || existingProject?.ownerCode || "",
+        memberUids: Array.from(
+          new Set([
+            user?.uid || profile.uid,
+            ...teamMembers.map((m) => m.uid).filter(Boolean),
+            ...(existingProject?.memberUids || []),
+          ])
+        ).filter((x) => x && x !== "anonymous") as string[],
+        memberCodes: Array.from(
+          new Set([
+            profile.studentCode?.trim().toUpperCase(),
+            ...teamMembers.map((m) => m.studentCode?.trim().toUpperCase()).filter(Boolean),
+            ...(existingProject?.memberCodes || []),
+          ])
+        ).filter(Boolean) as string[],
+        memberUsns: Array.from(
+          new Set([
+            (usn || profile.usn || "").trim().toUpperCase(),
+            ...teamMembers.map((m) => m.usn?.trim().toUpperCase()).filter(Boolean),
+            ...(existingProject?.memberUsns || []),
+          ])
+        ).filter(Boolean) as string[],
+        memberEmails: Array.from(
+          new Set([
+            (profile.email || user?.email || "").trim().toLowerCase(),
+            ...teamMembers.map((m) => m.email?.trim().toLowerCase()).filter(Boolean),
+            ...(existingProject?.memberEmails || []),
+          ])
+        ).filter(Boolean) as string[],
         author: {
           name: profile.fullName || existingProject?.author?.name || "Student Creator",
           avatar: profile.photoURL || existingProject?.author?.avatar || "",
@@ -792,16 +824,21 @@ export default function AddNewProjectPage() {
         updatedAt: new Date().toISOString(),
       };
 
-      // 1. Save to isolated user projects key (filter out previous version to avoid duplicates)
-      const userProjectsKey = user?.uid
-        ? `projecthub_projects_${user.uid}`
-        : "projecthub_user_projects";
+      // 1. Save to isolated user projects key for owner AND every team member
+      const allRecipientUids = Array.from(
+        new Set([user?.uid, profile?.uid, ...teamMembers.map((m) => m.uid)]).values()
+      ).filter(Boolean) as string[];
 
-      const currentIsolated = localStorage.getItem(userProjectsKey);
-      let isolatedList: Project[] = currentIsolated ? JSON.parse(currentIsolated) : [];
-      isolatedList = isolatedList.filter((p) => p.id !== projectId);
-      isolatedList.unshift(projectPayload);
-      localStorage.setItem(userProjectsKey, JSON.stringify(isolatedList));
+      for (const targetUid of allRecipientUids) {
+        try {
+          const userProjectsKey = `projecthub_projects_${targetUid}`;
+          const currentIsolated = localStorage.getItem(userProjectsKey);
+          let isolatedList: Project[] = currentIsolated ? JSON.parse(currentIsolated) : [];
+          isolatedList = isolatedList.filter((p) => p.id !== projectId);
+          isolatedList.unshift(projectPayload);
+          localStorage.setItem(userProjectsKey, JSON.stringify(isolatedList));
+        } catch {}
+      }
 
       // 2. Save to global registry
       const currentGlobal = localStorage.getItem("projecthub_user_projects");

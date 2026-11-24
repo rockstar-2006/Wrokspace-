@@ -67,7 +67,10 @@ service cloud.firestore {
 
     match /projects/{projectId} {
       allow read: if resource.data.get('status', '') == 'Published'
-        || (signedIn() && resource.data.get('ownerId', '') == request.auth.uid);
+        || (signedIn() && (
+             resource.data.get('ownerId', '') == request.auth.uid
+             || request.auth.uid in resource.data.get('memberUids', [])
+           ));
 
       allow create: if signedIn() && notSuspended()
         && request.resource.data.ownerId == request.auth.uid

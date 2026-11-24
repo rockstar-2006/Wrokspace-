@@ -79,6 +79,8 @@ export interface ProjectTeamMember {
   department?: string;
   college?: string;
   isLeader?: boolean;
+  uid?: string;
+  email?: string;
 }
 
 export interface Project {
@@ -95,6 +97,10 @@ export interface Project {
   author: ProjectAuthor;
   ownerId?: string;
   ownerCode?: string;
+  memberUids?: string[];
+  memberCodes?: string[];
+  memberUsns?: string[];
+  memberEmails?: string[];
   academicYear?: string;
   batch?: string;
   problemStatement?: string;

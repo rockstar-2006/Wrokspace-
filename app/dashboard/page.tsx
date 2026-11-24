@@ -16,11 +16,11 @@ import PageTransitionWrapper from "@/components/animations/PageTransitionWrapper
 import ParallaxContainer from "@/components/animations/ParallaxContainer";
 import { Project, ProjectCategory } from "@/lib/firebase/types";
 import { useAuth } from "@/lib/context/AuthContext";
-import { FirestoreService } from "@/lib/firebase/firestoreService";
+import { FirestoreService, isUserProjectOwnerOrMember } from "@/lib/firebase/firestoreService";
 import { gsap, Flip, ScrollTrigger } from "@/lib/gsapUtils";
 
 export default function StudentDashboardPage() {
-  const { user, isLoading } = useAuth();
+  const { user, profile, isLoading } = useAuth();
   const router = useRouter();
 
   // Auth guard — redirect unauthenticated users to login
@@ -72,12 +72,12 @@ export default function StudentDashboardPage() {
         const globalRaw = localStorage.getItem("projecthub_user_projects");
         const globalProjects: Project[] = globalRaw ? JSON.parse(globalRaw) : [];
 
-        // Fetch published projects + user's submitted projects from Firestore database
-        const dbProjects = await FirestoreService.getAllDashboardProjects(user?.uid);
+        // Fetch published projects + user's submitted projects (as owner or teammate) from Firestore
+        const dbProjects = await FirestoreService.getAllDashboardProjects(user?.uid, profile);
 
         // Merge with deduplication by ID. Firestore is the source of truth (it carries the
         // Host's review decisions); local copies only fill in projects not yet synced.
-        // Local copies of other students' projects are only shown if they're published.
+        // Local copies of other students' projects are only shown if they're published or user is a member.
         const map = new Map<string, Project>();
         dbProjects.forEach((p) => map.set(p.id, p));
         userProjects.forEach((p) => {
@@ -85,12 +85,16 @@ export default function StudentDashboardPage() {
         });
         globalProjects.forEach((p) => {
           if (map.has(p.id)) return;
-          if (p.status === "Published" || (user?.uid && p.ownerId === user.uid)) map.set(p.id, p);
+          if (p.status === "Published" || isUserProjectOwnerOrMember(p, user?.uid, profile)) {
+            map.set(p.id, p);
+          }
         });
 
-        // Projects the Host has archived or rejected never appear in the public feed
+        // Projects the Host has archived or rejected never appear in the public feed unless user is owner/member
         const visible = Array.from(map.values()).filter(
-          (p) => (p.status !== "Archived" && p.status !== "Rejected") || p.ownerId === user?.uid
+          (p) =>
+            (p.status !== "Archived" && p.status !== "Rejected") ||
+            isUserProjectOwnerOrMember(p, user?.uid, profile)
         );
         // Featured (curated by the Host) first
         visible.sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
@@ -105,7 +109,7 @@ export default function StudentDashboardPage() {
     };
 
     loadProjects();
-  }, [user?.uid]);
+  }, [user?.uid, profile?.studentCode, profile?.usn]);
 
   // Layout morphing between Grid and List views via GSAP Flip
   const handleToggleViewMode = (mode: "grid" | "list") => {

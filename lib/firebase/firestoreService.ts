@@ -16,6 +16,45 @@ import { generateStudentCode, FEATURED_PROJECTS, createEmptyStudentProfile } fro
 /** Fields only the Host console (Admin SDK) may set — security rules reject student writes to them. */
 const PROTECTED_PROJECT_FIELDS = ["featured", "reviewNotes", "reviewedBy", "reviewedAt", "reviewHistory", "publishedDate"] as const;
 
+/**
+ * Determines whether a given student is either the owner/leader or a registered team member of a project.
+ */
+export function isUserProjectOwnerOrMember(
+  project: Project,
+  uid?: string,
+  profile?: Partial<StudentProfile> | null
+): boolean {
+  if (!project) return false;
+  if (uid && project.ownerId === uid) return true;
+  if (uid && Array.isArray(project.memberUids) && project.memberUids.includes(uid)) return true;
+
+  const sCode = (profile?.studentCode || "").trim().toUpperCase();
+  const sNorm = sCode.replace(/[^A-Z0-9]/g, "");
+  const usn = (profile?.usn || "").trim().toUpperCase();
+  const uNorm = usn.replace(/[^A-Z0-9]/g, "");
+  const email = (profile?.email || "").trim().toLowerCase();
+
+  if (sCode && Array.isArray(project.memberCodes) && project.memberCodes.some((c) => c?.toUpperCase() === sCode)) return true;
+  if (usn && Array.isArray(project.memberUsns) && project.memberUsns.some((u) => u?.toUpperCase() === usn)) return true;
+  if (email && Array.isArray(project.memberEmails) && project.memberEmails.some((e) => e?.toLowerCase() === email)) return true;
+
+  if (Array.isArray(project.teamMembers)) {
+    for (const m of project.teamMembers) {
+      if (!m) continue;
+      if (uid && m.uid === uid) return true;
+      const mCode = (m.studentCode || "").trim().toUpperCase();
+      const mUsn = (m.usn || "").trim().toUpperCase();
+      const mEmail = (m.email || "").trim().toLowerCase();
+
+      if (sCode && mCode && (mCode === sCode || (sNorm.length >= 4 && mCode.replace(/[^A-Z0-9]/g, "").endsWith(sNorm)))) return true;
+      if (usn && mUsn && (mUsn === usn || (uNorm.length >= 4 && mUsn.replace(/[^A-Z0-9]/g, "").endsWith(uNorm)))) return true;
+      if (email && mEmail && mEmail === email) return true;
+    }
+  }
+
+  return false;
+}
+
 export class FirestoreService {
   /**
    * Fetch a user profile from Firestore by UID or email.
@@ -371,50 +410,111 @@ export class FirestoreService {
   }
 
   /**
-   * Fetch all projects belonging to a specific user from Firestore and local storage
+   * Fetch all projects belonging to a specific user (as owner/leader OR as team member)
    */
-  static async getUserProjects(uid: string): Promise<Project[]> {
+  static async getUserProjects(
+    uid: string,
+    profile?: Partial<StudentProfile> | null
+  ): Promise<Project[]> {
     if (!uid) return [];
 
-    const results: Project[] = [];
+    const map = new Map<string, Project>();
 
-    // 1. Try Firestore first
-    try {
-      const projectsRef = collection(db, "projects");
-      const q = query(projectsRef, where("ownerId", "==", uid));
-      const querySnap = await getDocs(q);
-      querySnap.forEach((d) => {
-        results.push(d.data() as Project);
-      });
-      if (results.length > 0) return results;
-    } catch (err) {
-      console.warn("Firestore getUserProjects failed or offline, falling back to local:", err);
+    // 1. Try server API route first (which uses Admin SDK to check memberUids, memberCodes, USN, and legacy teamMembers)
+    if (typeof window !== "undefined") {
+      try {
+        const { auth } = await import("./config");
+        const token = await auth.currentUser?.getIdToken();
+        if (token) {
+          const res = await fetch("/api/projects/my-projects", {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.projects)) {
+              data.projects.forEach((p: Project) => {
+                if (p && p.id) map.set(p.id, p);
+              });
+              if (map.size > 0) {
+                const list = Array.from(map.values());
+                try {
+                  localStorage.setItem(`projecthub_projects_${uid}`, JSON.stringify(list));
+                } catch {}
+                return list;
+              }
+            }
+          }
+        }
+      } catch (apiErr) {
+        console.warn("[getUserProjects] /api/projects/my-projects note:", apiErr);
+      }
     }
 
-    // 2. Fall back to user-isolated local storage
+    // 2. Direct Firestore fallback: query projects owned by user + projects where user is in memberUids
+    try {
+      const projectsRef = collection(db, "projects");
+
+      // Query A: Owner
+      const ownerQuery = query(projectsRef, where("ownerId", "==", uid));
+      const ownerSnap = await getDocs(ownerQuery);
+      ownerSnap.forEach((d) => {
+        const p = d.data() as Project;
+        map.set(d.id, { ...p, id: p.id || d.id });
+      });
+
+      // Query B: Member Uids
+      try {
+        const memberQuery = query(projectsRef, where("memberUids", "array-contains", uid));
+        const memberSnap = await getDocs(memberQuery);
+        memberSnap.forEach((d) => {
+          const p = d.data() as Project;
+          map.set(d.id, { ...p, id: p.id || d.id });
+        });
+      } catch {
+        /* ignore if index pending */
+      }
+
+      if (map.size > 0) return Array.from(map.values());
+    } catch (err) {
+      console.warn("Firestore getUserProjects direct query failed or offline:", err);
+    }
+
+    // 3. Fall back to user-isolated and global local storage
     if (typeof window !== "undefined") {
       try {
         const userKey = `projecthub_projects_${uid}`;
-        const raw = localStorage.getItem(userKey) || localStorage.getItem("projecthub_user_projects");
-        if (raw) {
-          const list: Project[] = JSON.parse(raw);
-          return list.filter((p) => !p.ownerId || p.ownerId === uid);
-        }
+        const raw = localStorage.getItem(userKey);
+        const globalRaw = localStorage.getItem("projecthub_user_projects");
+        const combined: Project[] = [
+          ...(raw ? JSON.parse(raw) : []),
+          ...(globalRaw ? JSON.parse(globalRaw) : []),
+        ];
+
+        combined.forEach((p) => {
+          if (p && p.id && isUserProjectOwnerOrMember(p, uid, profile)) {
+            map.set(p.id, p);
+          }
+        });
+
+        if (map.size > 0) return Array.from(map.values());
       } catch (err) {
         console.warn("LocalStorage getUserProjects failed:", err);
       }
     }
 
-    return [];
+    return Array.from(map.values());
   }
 
   /**
    * Fetch all visible projects for dashboard:
    * - All "Published" projects
-   * - Plus any projects owned by the currently logged-in user (even if Pending review / Under Review / Draft)
+   * - Plus any projects where the currently logged-in user is an owner OR a team member (even if Pending review / Under Review / Draft)
    */
-  static async getAllDashboardProjects(uid?: string): Promise<Project[]> {
-    const list: Project[] = [];
+  static async getAllDashboardProjects(
+    uid?: string,
+    profile?: Partial<StudentProfile> | null
+  ): Promise<Project[]> {
     const map = new Map<string, Project>();
 
     try {
@@ -428,13 +528,11 @@ export class FirestoreService {
         map.set(data.id || doc.id, { ...data, id: data.id || doc.id });
       });
 
-      // 2. Fetch projects owned by the active user (Pending review, Under review, Draft)
+      // 2. Fetch projects belonging to active user (as owner OR member)
       if (uid) {
-        const userProjectsQuery = query(projectsRef, where("ownerId", "==", uid));
-        const userSnap = await getDocs(userProjectsQuery);
-        userSnap.forEach((doc) => {
-          const data = doc.data() as Project;
-          map.set(data.id || doc.id, { ...data, id: data.id || doc.id });
+        const userProjects = await this.getUserProjects(uid, profile);
+        userProjects.forEach((p) => {
+          map.set(p.id, p);
         });
       }
     } catch (err) {
