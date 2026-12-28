@@ -46,8 +46,10 @@ export function isUserProjectOwnerOrMember(
       const mUsn = (m.usn || "").trim().toUpperCase();
       const mEmail = (m.email || "").trim().toLowerCase();
 
-      if (sCode && mCode && (mCode === sCode || (sNorm.length >= 4 && mCode.replace(/[^A-Z0-9]/g, "").endsWith(sNorm)))) return true;
-      if (usn && mUsn && (mUsn === usn || (uNorm.length >= 4 && mUsn.replace(/[^A-Z0-9]/g, "").endsWith(uNorm)))) return true;
+      const mNorm = mCode.replace(/[^A-Z0-9]/g, "");
+      const mUsnNorm = mUsn.replace(/[^A-Z0-9]/g, "");
+      if (sCode && mCode && (mCode === sCode || (sNorm.length >= 4 && mNorm === sNorm))) return true;
+      if (usn && mUsn && (mUsn === usn || (uNorm.length >= 4 && mUsnNorm === uNorm))) return true;
       if (email && mEmail && mEmail === email) return true;
     }
   }
@@ -301,42 +303,14 @@ export class FirestoreService {
       console.warn("Firestore getProjectById fetch failed or offline:", err);
     }
 
-    // 2. Try User Isolated & Global LocalStorage
-    if (typeof window !== "undefined") {
+    // 2. Try User-Isolated LocalStorage only when Firestore didn't deny permission
+    if (typeof window !== "undefined" && uid) {
       try {
-        const userProjectsKey = uid ? `projecthub_projects_${uid}` : null;
-        if (userProjectsKey) {
-          const userStored = localStorage.getItem(userProjectsKey);
-          if (userStored) {
-            const list: Project[] = JSON.parse(userStored);
-            const found = list.find((p) => p.id === id || p.slug === id);
-            if (found) return found;
-          }
-        }
-
-        // Global LocalStorage
-        const globalStored = localStorage.getItem("projecthub_user_projects");
-        if (globalStored) {
-          const list: Project[] = JSON.parse(globalStored);
-          const found = list.find((p) => p.id === id || p.slug === id);
+        const userStored = localStorage.getItem(`projecthub_projects_${uid}`);
+        if (userStored) {
+          const list: Project[] = JSON.parse(userStored);
+          const found = list.find((p) => p && (p.id === id || p.slug === id));
           if (found) return found;
-        }
-
-        // Deep scan across all localStorage keys for this project ID
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && (key.startsWith("projecthub_projects_") || key.includes("projects"))) {
-            const raw = localStorage.getItem(key);
-            if (raw) {
-              try {
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed)) {
-                  const match = parsed.find((p: any) => p && (p.id === id || p.slug === id));
-                  if (match) return match as Project;
-                }
-              } catch {}
-            }
-          }
         }
       } catch (err) {
         console.warn("LocalStorage getProjectById failed:", err);
@@ -436,13 +410,12 @@ export class FirestoreService {
               data.projects.forEach((p: Project) => {
                 if (p && p.id) map.set(p.id, p);
               });
-              if (map.size > 0) {
-                const list = Array.from(map.values());
-                try {
-                  localStorage.setItem(`projecthub_projects_${uid}`, JSON.stringify(list));
-                } catch {}
-                return list;
-              }
+              const list = Array.from(map.values());
+              try {
+                localStorage.setItem(`projecthub_projects_${uid}`, JSON.stringify(list));
+              } catch {}
+              // Always trust a successful server response, even when empty (new users have 0 projects)
+              return list;
             }
           }
         }
@@ -475,29 +448,26 @@ export class FirestoreService {
         /* ignore if index pending */
       }
 
-      if (map.size > 0) return Array.from(map.values());
+      // Always return the Firestore query result when online (including [] for new users)
+      return Array.from(map.values());
     } catch (err) {
       console.warn("Firestore getUserProjects direct query failed or offline:", err);
     }
 
-    // 3. Fall back to user-isolated and global local storage
+    // 3. Offline fallback: user-isolated local storage ONLY (never the shared global key)
     if (typeof window !== "undefined") {
       try {
         const userKey = `projecthub_projects_${uid}`;
         const raw = localStorage.getItem(userKey);
-        const globalRaw = localStorage.getItem("projecthub_user_projects");
-        const combined: Project[] = [
-          ...(raw ? JSON.parse(raw) : []),
-          ...(globalRaw ? JSON.parse(globalRaw) : []),
-        ];
+        const userList: Project[] = raw ? JSON.parse(raw) : [];
 
-        combined.forEach((p) => {
+        userList.forEach((p) => {
           if (p && p.id && isUserProjectOwnerOrMember(p, uid, profile)) {
             map.set(p.id, p);
           }
         });
 
-        if (map.size > 0) return Array.from(map.values());
+        return Array.from(map.values());
       } catch (err) {
         console.warn("LocalStorage getUserProjects failed:", err);
       }

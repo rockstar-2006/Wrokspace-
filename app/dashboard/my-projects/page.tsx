@@ -23,13 +23,14 @@ import ParallaxContainer from "@/components/animations/ParallaxContainer";
 import ProjectReviewTimeline from "@/components/dashboard/ProjectReviewTimeline";
 import { useAuth } from "@/lib/context/AuthContext";
 import { Project } from "@/lib/firebase/types";
-import { FirestoreService, isUserProjectOwnerOrMember } from "@/lib/firebase/firestoreService";
+import { FirestoreService } from "@/lib/firebase/firestoreService";
 import { gsap, Flip, ScrollTrigger } from "@/lib/gsapUtils";
 
 type FilterTab = "All" | "Draft" | "Published" | "Under Review";
 
 export default function MyProjectsPage() {
-  const { profile } = useAuth();
+  const { user, profile, isLoading: isAuthLoading } = useAuth();
+  const activeUid = user?.uid || profile?.uid || "";
   const [activeFilter, setActiveFilter] = useState<FilterTab>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [myProjects, setMyProjects] = useState<Project[]>([]);
@@ -56,44 +57,23 @@ export default function MyProjectsPage() {
     return () => ctx.revert();
   }, []);
 
-  // Load user's actual projects from isolated storage and Firestore
+  // Load user's actual projects from Firestore (with user-isolated offline cache only)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    setIsLoading(true);
+    if (isAuthLoading) return;
 
     const loadData = async () => {
+      setIsLoading(true);
       try {
-        const userProjectsKey = profile?.uid
-          ? `projecthub_projects_${profile.uid}`
-          : "projecthub_user_projects";
-
-        // First check Firestore if UID available
-        if (profile?.uid) {
-          try {
-            const firestoreProjects = await FirestoreService.getUserProjects(profile.uid, profile);
-            if (firestoreProjects && firestoreProjects.length > 0) {
-              setMyProjects(firestoreProjects);
-              localStorage.setItem(userProjectsKey, JSON.stringify(firestoreProjects));
-              setIsLoading(false);
-              return;
-            }
-          } catch (e) {
-            console.warn("Firestore fetch error, falling back to local cache:", e);
-          }
-        }
-
-        const stored =
-          localStorage.getItem(userProjectsKey) ||
-          localStorage.getItem("projecthub_user_projects");
-        if (stored) {
-          const list: Project[] = JSON.parse(stored);
-          const userMatching = list.filter((p) =>
-            isUserProjectOwnerOrMember(p, profile?.uid, profile)
-          );
-          setMyProjects(userMatching);
-        } else {
+        if (!activeUid) {
           setMyProjects([]);
+          return;
         }
+
+        // getUserProjects trusts server responses (including []) and only reads
+        // projecthub_projects_${activeUid} when Firestore is unreachable.
+        const projects = await FirestoreService.getUserProjects(activeUid, profile);
+        setMyProjects(projects);
       } catch {
         setMyProjects([]);
       } finally {
@@ -102,7 +82,7 @@ export default function MyProjectsPage() {
     };
 
     loadData();
-  }, [profile?.uid, profile?.studentCode, profile?.usn]);
+  }, [isAuthLoading, activeUid, profile?.studentCode, profile?.usn, profile?.email]);
 
   const handleDeleteProject = async (id: string, title: string) => {
     if (!window.confirm(`Are you sure you want to delete "${title}"? This cannot be undone.`)) {
@@ -138,18 +118,14 @@ export default function MyProjectsPage() {
         throw new Error("Server rejected the update");
       }
 
-      // Update local storage
-      const userProjectsKey = profile?.uid
-        ? `projecthub_projects_${profile.uid}`
-        : "projecthub_user_projects";
-      const currentList: Project[] = JSON.parse(
-        localStorage.getItem(userProjectsKey) ||
-        localStorage.getItem("projecthub_user_projects") ||
-        "[]"
-      );
-      const newList = currentList.map((p) => (p.id === id ? updated : p));
-      localStorage.setItem(userProjectsKey, JSON.stringify(newList));
-      localStorage.setItem("projecthub_user_projects", JSON.stringify(newList));
+      // Update user-isolated local storage cache only
+      if (activeUid) {
+        const userProjectsKey = `projecthub_projects_${activeUid}`;
+        const raw = localStorage.getItem(userProjectsKey);
+        const currentList: Project[] = raw ? JSON.parse(raw) : [];
+        const newList = currentList.map((p) => (p.id === id ? updated : p));
+        localStorage.setItem(userProjectsKey, JSON.stringify(newList));
+      }
 
       // Update local state
       setMyProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
@@ -426,6 +402,7 @@ export default function MyProjectsPage() {
                 const isPub = proj.status === "Published";
                 const isRev = proj.status === "Under Review" || proj.status === "Pending review";
                 const isNeedsWork = proj.status === "Changes requested" || proj.status === "Rejected";
+                const isOwner = Boolean(activeUid && proj.ownerId && proj.ownerId === activeUid);
 
                 return (
                   <div
@@ -477,11 +454,11 @@ export default function MyProjectsPage() {
                             </span>
                             <span className="text-slate-300">•</span>
                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                              (!proj.ownerId || proj.ownerId === profile?.uid)
+                              isOwner
                                 ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
                                 : "bg-cyan-50 text-cyan-700 border border-cyan-200"
                             }`}>
-                              {(!proj.ownerId || proj.ownerId === profile?.uid) ? "Team Leader" : "Team Contributor"}
+                              {isOwner ? "Team Leader" : "Team Contributor"}
                             </span>
                           </div>
 
@@ -511,8 +488,8 @@ export default function MyProjectsPage() {
 
                       {/* Right: Actions */}
                       <div className="flex items-center gap-2.5 shrink-0 self-end md:self-center">
-                        {/* Submit for Review Button for Drafts (and resubmission after reviewer feedback) */}
-                        {(proj.status === "Draft" || proj.status === "Changes requested") && (
+                        {/* Submit for Review Button (Leader only — matches firestore.rules) */}
+                        {isOwner && (proj.status === "Draft" || proj.status === "Changes requested") && (
                           <button
                             type="button"
                             disabled={submittingReviewId === proj.id}
@@ -539,15 +516,17 @@ export default function MyProjectsPage() {
                           <span>View</span>
                         </Link>
 
-                        <Link
-                          href={`/dashboard/add-project?edit=${proj.id}`}
-                          className="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-600 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-                        >
-                          <FileEdit className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </Link>
+                        {isOwner && (
+                          <Link
+                            href={`/dashboard/add-project?edit=${proj.id}`}
+                            className="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-600 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <FileEdit className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </Link>
+                        )}
 
-                        {(!proj.ownerId || proj.ownerId === profile?.uid) && (
+                        {isOwner && (
                           <button
                             type="button"
                             onClick={() => handleDeleteProject(proj.id, proj.title)}

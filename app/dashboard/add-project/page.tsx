@@ -122,7 +122,7 @@ const POPULAR_TECHS = [
 
 export default function AddNewProjectPage() {
   const router = useRouter();
-  const { user, profile } = useAuth();
+  const { user, profile, isLoading: isAuthLoading } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const screenshotInputRef = useRef<HTMLInputElement>(null);
   const formCardRef = useRef<HTMLDivElement>(null);
@@ -245,6 +245,7 @@ export default function AddNewProjectPage() {
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [existingProject, setExistingProject] = useState<Project | null>(null);
   const [isLoadingProjectData, setIsLoadingProjectData] = useState(false);
+  const [editAccessDenied, setEditAccessDenied] = useState<string | null>(null);
 
   // Auto-init logged-in student as Team Leader on mount (only for new projects)
   useEffect(() => {
@@ -278,17 +279,37 @@ export default function AddNewProjectPage() {
   // Load project for edit or draft from storage on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (isAuthLoading) return;
 
     const params = new URLSearchParams(window.location.search);
     const editId = params.get("edit") || params.get("id");
 
     if (editId) {
       setEditingProjectId(editId);
+      setEditAccessDenied(null);
+
+      if (!user?.uid) {
+        setEditAccessDenied("Please sign in with the project leader account to edit this project.");
+        setIsLoadingProjectData(false);
+        return;
+      }
+
       setIsLoadingProjectData(true);
 
       const loadExistingProject = async () => {
         try {
-          const proj = await FirestoreService.getProjectById(editId, user?.uid || profile?.uid);
+          const proj = await FirestoreService.getProjectById(editId, user.uid);
+          if (!proj) {
+            setEditAccessDenied("Project not found or you don't have access to edit it.");
+            return;
+          }
+          if (!proj.ownerId || proj.ownerId !== user.uid) {
+            setEditAccessDenied(
+              "Only the project leader who submitted this project can edit it. Team contributors have view-only access."
+            );
+            return;
+          }
+
           if (proj) {
             setExistingProject(proj);
             if (proj.title) setTitle(proj.title);
@@ -377,11 +398,10 @@ export default function AddNewProjectPage() {
       return;
     }
 
-    // Normal draft loading for brand new projects
+    // Normal draft loading for brand new projects (user-scoped only)
+    if (!user?.uid) return;
     try {
-      const draftKey = user?.uid
-        ? `projecthub_add_project_draft_${user.uid}`
-        : "projecthub_add_project_draft";
+      const draftKey = `projecthub_add_project_draft_${user.uid}`;
       const raw = localStorage.getItem(draftKey);
       if (raw) {
         const d = JSON.parse(raw);
@@ -400,15 +420,13 @@ export default function AddNewProjectPage() {
         if (d.coverImage) setCoverImage(d.coverImage);
       }
     } catch {}
-  }, [user?.uid, profile?.uid]);
+  }, [isAuthLoading, user?.uid, profile?.uid]);
 
-  // Auto-save draft on every edit (ONLY when creating new project, never in edit mode)
+  // Auto-save draft on every edit (ONLY when creating new project and signed in)
   useEffect(() => {
-    if (typeof window === "undefined" || !title || editingProjectId) return;
+    if (typeof window === "undefined" || !title || editingProjectId || !user?.uid) return;
     try {
-      const draftKey = user?.uid
-        ? `projecthub_add_project_draft_${user.uid}`
-        : "projecthub_add_project_draft";
+      const draftKey = `projecthub_add_project_draft_${user.uid}`;
       localStorage.setItem(
         draftKey,
         JSON.stringify({
@@ -709,6 +727,16 @@ export default function AddNewProjectPage() {
       return;
     }
 
+    if (!user?.uid) {
+      setErrorMessage("Please sign in to save or submit a project.");
+      return;
+    }
+
+    if (editingProjectId && (!existingProject || existingProject.ownerId !== user.uid)) {
+      setErrorMessage("Only the project leader who created this project can save changes.");
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMessage(null);
 
@@ -760,8 +788,14 @@ export default function AddNewProjectPage() {
         image: coverImage || existingProject?.image || "/assets/add-project/hero-isometric.jpg",
         tags: selectedTechs.length > 0 ? selectedTechs : ["Tech"],
         teamSize: Math.max(teamMembers.length, 1),
-        ownerId: user?.uid || profile.uid || existingProject?.ownerId || "anonymous",
-        ownerCode: profile.studentCode || existingProject?.ownerCode || "",
+        ownerId:
+          editingProjectId && existingProject?.ownerId
+            ? existingProject.ownerId
+            : user.uid,
+        ownerCode:
+          editingProjectId && existingProject?.ownerCode
+            ? existingProject.ownerCode
+            : profile.studentCode || "",
         memberUids: Array.from(
           new Set([
             user?.uid || profile.uid,
@@ -790,13 +824,16 @@ export default function AddNewProjectPage() {
             ...(existingProject?.memberEmails || []),
           ])
         ).filter(Boolean) as string[],
-        author: {
-          name: profile.fullName || existingProject?.author?.name || "Student Creator",
-          avatar: profile.photoURL || existingProject?.author?.avatar || "",
-          role: "Lead Creator",
-          college: college || profile.college || existingProject?.author?.college || "Shri Madhwa Vadiraja Institute of Technology & Management",
-          studentCode: profile.studentCode || existingProject?.author?.studentCode,
-        },
+        author:
+          editingProjectId && existingProject?.author
+            ? existingProject.author
+            : {
+                name: profile.fullName || "Student Creator",
+                avatar: profile.photoURL || "",
+                role: "Lead Creator",
+                college: college || profile.college || "Shri Madhwa Vadiraja Institute of Technology & Management",
+                studentCode: profile.studentCode,
+              },
         problemStatement: problemStatement.trim(),
         solution: proposedSolution.trim(),
         features,
@@ -824,43 +861,27 @@ export default function AddNewProjectPage() {
         updatedAt: new Date().toISOString(),
       };
 
-      // 1. Save to isolated user projects key for owner AND every team member
-      const allRecipientUids = Array.from(
-        new Set([user?.uid, profile?.uid, ...teamMembers.map((m) => m.uid)]).values()
-      ).filter(Boolean) as string[];
-
-      for (const targetUid of allRecipientUids) {
-        try {
-          const userProjectsKey = `projecthub_projects_${targetUid}`;
-          const currentIsolated = localStorage.getItem(userProjectsKey);
-          let isolatedList: Project[] = currentIsolated ? JSON.parse(currentIsolated) : [];
-          isolatedList = isolatedList.filter((p) => p.id !== projectId);
-          isolatedList.unshift(projectPayload);
-          localStorage.setItem(userProjectsKey, JSON.stringify(isolatedList));
-        } catch {}
-      }
-
-      // 2. Save to global registry
-      const currentGlobal = localStorage.getItem("projecthub_user_projects");
-      let globalList: Project[] = currentGlobal ? JSON.parse(currentGlobal) : [];
-      globalList = globalList.filter((p) => p.id !== projectId);
-      globalList.unshift(projectPayload);
-      localStorage.setItem("projecthub_user_projects", JSON.stringify(globalList));
-
-      // 3. Clear draft ONLY if it was a new project submission
-      if (!editingProjectId) {
-        const draftKey = user?.uid
-          ? `projecthub_add_project_draft_${user.uid}`
-          : "projecthub_add_project_draft";
-        localStorage.removeItem(draftKey);
-      }
-
-      // 4. Persist to Firestore database
+      // 1. Persist to Firestore FIRST so rejected writes never pollute local caches
       const savedToServer = await FirestoreService.saveProject(projectPayload);
       if (!savedToServer) {
         throw new Error(
-          "Your project was kept on this device but couldn't be saved to the server. Please sign in again and retry."
+          "Your project couldn't be saved to the server. Please make sure you're signed in as the project owner and retry."
         );
+      }
+
+      // 2. Update only the signed-in owner's isolated local cache (teammates fetch live from Firestore)
+      try {
+        const userProjectsKey = `projecthub_projects_${user.uid}`;
+        const currentIsolated = localStorage.getItem(userProjectsKey);
+        let isolatedList: Project[] = currentIsolated ? JSON.parse(currentIsolated) : [];
+        isolatedList = isolatedList.filter((p) => p.id !== projectId);
+        isolatedList.unshift(projectPayload);
+        localStorage.setItem(userProjectsKey, JSON.stringify(isolatedList));
+      } catch {}
+
+      // 3. Clear user-scoped draft ONLY if it was a new project submission
+      if (!editingProjectId) {
+        localStorage.removeItem(`projecthub_add_project_draft_${user.uid}`);
       }
 
       setSubmissionSuccess(status);
@@ -875,6 +896,30 @@ export default function AddNewProjectPage() {
   };
 
   const progressPercent = ((currentStep - 1) / 4) * 100;
+
+  if (editAccessDenied) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 shadow-sm p-8 text-center">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mb-4">
+            <X className="w-7 h-7" />
+          </div>
+          <h1 className="text-xl font-black text-[#0F172A]">Edit access restricted</h1>
+          <p className="text-sm text-slate-500 mt-2 leading-relaxed">{editAccessDenied}</p>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            {editingProjectId && (
+              <Link href={`/projects/${editingProjectId}`} className="px-4 py-2.5 rounded-xl bg-[#0F172A] text-white text-xs font-bold">
+                View Project
+              </Link>
+            )}
+            <Link href="/dashboard/my-projects" className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold">
+              My Projects
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (submissionsClosedMessage && !isEditRoute && !editingProjectId) {
     return (

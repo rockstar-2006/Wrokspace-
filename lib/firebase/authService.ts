@@ -321,8 +321,15 @@ export class AuthService {
       }
 
       const data = localStorage.getItem(PROFILE_STORAGE_KEY);
-      if (!data) return createEmptyStudentProfile();
+      if (!data) return createEmptyStudentProfile(targetUid || "");
       const parsed: StudentProfile = JSON.parse(data);
+      // Never leak another account's cached profile when looking up a specific uid
+      if (targetUid && parsed.uid && parsed.uid !== targetUid) {
+        return createEmptyStudentProfile(targetUid);
+      }
+      if (targetUid && !parsed.uid) {
+        return createEmptyStudentProfile(targetUid);
+      }
       if (parsed.email === "student.google@projecthub.edu" || parsed.fullName === "Student User") {
         parsed.email = "";
         parsed.fullName = "";
@@ -342,7 +349,9 @@ export class AuthService {
     try {
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
 
-      const currentProfile = this.getStoredProfile(user.uid);
+      const rawCurrent = this.getStoredProfile(user.uid);
+      const currentProfile =
+        rawCurrent.uid === user.uid ? rawCurrent : createEmptyStudentProfile(user.uid, user.email);
       const merged: StudentProfile = {
         ...currentProfile,
         ...(profile || {}),

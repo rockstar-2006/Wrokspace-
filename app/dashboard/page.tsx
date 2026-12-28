@@ -57,46 +57,28 @@ export default function StudentDashboardPage() {
     return () => ctx.revert();
   }, []);
 
-  // Load real projects from Firestore + user isolated storage (NO DUMMY MOCK DATA)
+  // Load only the logged-in student's own projects (as owner/leader or team member).
+  // Published projects from other students are shown exclusively on the /showcase page.
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (isLoading) return;
 
     const loadProjects = async () => {
       setIsLoadingProjects(true);
       try {
-        const userKey = user?.uid ? `projecthub_projects_${user.uid}` : "projecthub_user_projects";
-        const stored = localStorage.getItem(userKey);
-        const userProjects: Project[] = stored ? JSON.parse(stored) : [];
+        if (!user?.uid) {
+          setProjectsList([]);
+          return;
+        }
 
-        // Global user projects
-        const globalRaw = localStorage.getItem("projecthub_user_projects");
-        const globalProjects: Project[] = globalRaw ? JSON.parse(globalRaw) : [];
+        // Fetch only projects where this student is the owner or a team member.
+        // FirestoreService.getUserProjects trusts the server response (even when empty)
+        // and only falls back to projecthub_projects_${uid} when offline.
+        const dbProjects = await FirestoreService.getUserProjects(user.uid, profile);
 
-        // Fetch published projects + user's submitted projects (as owner or teammate) from Firestore
-        const dbProjects = await FirestoreService.getAllDashboardProjects(user?.uid, profile);
-
-        // Merge with deduplication by ID. Firestore is the source of truth (it carries the
-        // Host's review decisions); local copies only fill in projects not yet synced.
-        // Local copies of other students' projects are only shown if they're published or user is a member.
-        const map = new Map<string, Project>();
-        dbProjects.forEach((p) => map.set(p.id, p));
-        userProjects.forEach((p) => {
-          if (!map.has(p.id)) map.set(p.id, p);
-        });
-        globalProjects.forEach((p) => {
-          if (map.has(p.id)) return;
-          if (p.status === "Published" || isUserProjectOwnerOrMember(p, user?.uid, profile)) {
-            map.set(p.id, p);
-          }
-        });
-
-        // Projects the Host has archived or rejected never appear in the public feed unless user is owner/member
-        const visible = Array.from(map.values()).filter(
-          (p) =>
-            (p.status !== "Archived" && p.status !== "Rejected") ||
-            isUserProjectOwnerOrMember(p, user?.uid, profile)
+        const visible = dbProjects.filter((p) =>
+          isUserProjectOwnerOrMember(p, user.uid, profile)
         );
-        // Featured (curated by the Host) first
         visible.sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
 
         setProjectsList(visible);
@@ -109,7 +91,7 @@ export default function StudentDashboardPage() {
     };
 
     loadProjects();
-  }, [user?.uid, profile?.studentCode, profile?.usn]);
+  }, [isLoading, user?.uid, profile?.studentCode, profile?.usn, profile?.email]);
 
   // Layout morphing between Grid and List views via GSAP Flip
   const handleToggleViewMode = (mode: "grid" | "list") => {
@@ -141,8 +123,8 @@ export default function StudentDashboardPage() {
         proj.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         proj.subtitle?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         proj.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        proj.tags.some((t) =>
-          t.toLowerCase().includes(searchQuery.toLowerCase())
+        (proj.tags || []).some((t) =>
+          typeof t === "string" && t.toLowerCase().includes(searchQuery.toLowerCase())
         );
 
       return matchesCategory && matchesSearch;
@@ -211,7 +193,7 @@ export default function StudentDashboardPage() {
             <div className="flex items-center gap-2.5">
               <span className="text-amber-500 text-lg leading-none">✦</span>
               <SplitTextHeading as="h2" className="text-xl sm:text-2xl font-black tracking-tight text-[#0F172A]">
-                Featured Projects
+                Your Projects
               </SplitTextHeading>
             </div>
 
