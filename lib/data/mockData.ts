@@ -62,56 +62,8 @@ export const DEFAULT_STUDENT_PROFILE: StudentProfile = {
   profileCompleted: true,
 };
 
-// Exactly ONE clean demo project as baseline for showcase
-export const FEATURED_PROJECTS: Project[] = [
-  {
-    id: "proj-demo-showcase",
-    title: "Demo Project: Smart Campus IoT Hub",
-    subtitle: "Real-Time Sensor Network & Energy Management System",
-    description:
-      "A flagship demonstration project showcasing distributed IoT edge nodes tracking campus environmental metrics, smart power consumption, and automated lighting controls with real-time analytics.",
-    category: "Hardware",
-    status: "Published",
-    image:
-      "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=800&q=80",
-    heroVideoImage:
-      "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1200&q=85",
-    galleryImages: [
-      "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=400&q=80",
-    ],
-    tags: ["IoT", "Arduino", "ESP32", "Next.js", "Firebase", "MQTT"],
-    teamSize: 3,
-    projectType: "Hardware / Embedded",
-    author: {
-      name: "Campus Innovation Cell",
-      avatar:
-        "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80",
-      role: "Department Showcase",
-      college: "SMVITM, Udupi",
-    },
-    stars: 128,
-    views: 940,
-    liveUrl: "https://workspace-aed6b.firebaseapp.com",
-    githubUrl: "https://github.com",
-    featured: true,
-    finalYearProject: false,
-    publishedDate: "15 Jan 2025",
-    problemStatement:
-      "Colleges need real-time data visibility into energy usage and lab resource distribution to prevent wasted power and automate environmental adjustments.",
-    solution:
-      "Low-cost ESP32 sensor clusters streaming telemetry over MQTT to a centralized web dashboard with anomaly alerts and power savings recommendations.",
-    teamMembers: [
-      {
-        name: "Campus Innovation Cell",
-        role: "Lead Developers",
-        avatar:
-          "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80",
-      },
-    ],
-  },
-];
+// Demo showcase project removed — showcase displays only real published projects from Firestore
+export const FEATURED_PROJECTS: Project[] = [];
 
 export const COLLEGE_OPTIONS = [
   "Shri Madhwa Vadiraja Institute of Technology & Management",

@@ -35,7 +35,6 @@ import PlayStoreCard from "@/components/showcase/PlayStoreCard";
 import PlayStoreTopCharts from "@/components/showcase/PlayStoreTopCharts";
 import SmoothShelfRow from "@/components/showcase/SmoothShelfRow";
 import { Project, ProjectCategory } from "@/lib/firebase/types";
-import { FEATURED_PROJECTS } from "@/lib/data/mockData";
 import { FirestoreService } from "@/lib/firebase/firestoreService";
 import { useAuth } from "@/lib/context/AuthContext";
 
@@ -82,40 +81,8 @@ export default function PlayStoreShowcasePage() {
   const loadAllProjects = React.useCallback(async (force = false) => {
     setIsLoading(true);
     try {
-      if (!force && typeof window !== "undefined") {
-        const cacheRaw = sessionStorage.getItem("projecthub_showcase_cache");
-        if (cacheRaw) {
-          const cached = JSON.parse(cacheRaw);
-          if (Array.isArray(cached) && cached.length > 0) {
-            setProjectsList(cached);
-            setIsLoading(false);
-            return;
-          }
-        }
-      }
-
-      const userKey = user?.uid ? `projecthub_projects_${user.uid}` : "projecthub_user_projects";
-      const stored = typeof window !== "undefined" ? localStorage.getItem(userKey) : null;
-      const userProjects: Project[] = stored ? JSON.parse(stored) : [];
-
-      const globalRaw = typeof window !== "undefined" ? localStorage.getItem("projecthub_user_projects") : null;
-      const globalProjects: Project[] = globalRaw ? JSON.parse(globalRaw) : [];
-
-      let dbProjects: Project[] = [];
-      try {
-        dbProjects = await FirestoreService.getAllDashboardProjects(user?.uid);
-      } catch (err) {
-        console.warn("Firestore fetch note:", err);
-      }
-
-      const map = new Map<string, Project>();
-      FEATURED_PROJECTS.forEach((p) => map.set(p.id, p));
-      dbProjects.forEach((p) => map.set(p.id, p));
-      userProjects.forEach((p) => {
-        if (p.ownerId === user?.uid) map.set(p.id, p);
-      });
-
-      const legacyMockIds = [
+      const excludedIds = new Set([
+        "proj-demo-showcase",
         "proj-journeybuddy",
         "proj-mindshift",
         "proj-cropmate",
@@ -125,23 +92,62 @@ export default function PlayStoreShowcasePage() {
         "proj-matricare",
         "proj-campusbot",
         "proj-agrivision",
-      ];
-      legacyMockIds.forEach((id) => map.delete(id));
+      ]);
 
-      const visible = Array.from(map.values()).filter((p) => {
-        if (p.id === "proj-demo-showcase") return true;
+      const isVisibleShowcaseProject = (p: Project) => {
+        if (!p || !p.id || excludedIds.has(p.id)) return false;
         if (p.status === "Published") return true;
         if (user?.uid && p.ownerId === user.uid) return true;
         return false;
+      };
+
+      if (typeof window !== "undefined") {
+        // Clear old cache key that could still hold the removed demo project
+        sessionStorage.removeItem("projecthub_showcase_cache");
+
+        if (!force) {
+          const cacheRaw = sessionStorage.getItem("projecthub_showcase_cache_v2");
+          if (cacheRaw) {
+            const cached = JSON.parse(cacheRaw);
+            if (Array.isArray(cached) && cached.length > 0) {
+              setProjectsList(cached.filter(isVisibleShowcaseProject));
+              setIsLoading(false);
+              return;
+            }
+          }
+        }
+      }
+
+      const userKey = user?.uid ? `projecthub_projects_${user.uid}` : null;
+      const stored = typeof window !== "undefined" && userKey ? localStorage.getItem(userKey) : null;
+      const userProjects: Project[] = stored ? JSON.parse(stored) : [];
+
+      let dbProjects: Project[] = [];
+      try {
+        dbProjects = await FirestoreService.getAllDashboardProjects(user?.uid);
+      } catch (err) {
+        console.warn("Firestore fetch note:", err);
+      }
+
+      const map = new Map<string, Project>();
+      dbProjects.forEach((p) => {
+        if (p && p.id) map.set(p.id, p);
       });
+      userProjects.forEach((p) => {
+        if (p && p.id && user?.uid && p.ownerId === user.uid && !map.has(p.id)) {
+          map.set(p.id, p);
+        }
+      });
+
+      const visible = Array.from(map.values()).filter(isVisibleShowcaseProject);
 
       setProjectsList(visible);
       try {
-        sessionStorage.setItem("projecthub_showcase_cache", JSON.stringify(visible));
+        sessionStorage.setItem("projecthub_showcase_cache_v2", JSON.stringify(visible));
       } catch {}
     } catch (err) {
       console.warn("Failed to load showcase projects:", err);
-      setProjectsList(FEATURED_PROJECTS);
+      setProjectsList([]);
     } finally {
       setIsLoading(false);
     }
@@ -402,20 +408,43 @@ export default function PlayStoreShowcasePage() {
         {/* ── TAB 1: FOR YOU (The Core Experience) ── */}
         {!searchQuery && activeTab === "for-you" && (
           <>
-            {/* 1. Hero Spotlight Billboard Carousel */}
-            <PlayStoreHeroBanner
-              featuredProjects={spotlightProjects}
-              onSelectProject={setSelectedProject}
-            />
+            {!isLoading && filteredProjects.length === 0 ? (
+              <div className="p-16 text-center bg-white rounded-3xl border border-slate-200 max-w-lg mx-auto">
+                <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <Sparkles className="w-7 h-7" />
+                </div>
+                <h3 className="font-bold text-slate-900 text-base">
+                  No published projects yet
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
+                  Published student projects will appear here once submitted and approved.
+                </p>
+                <Link
+                  href="/dashboard/add-project"
+                  className="mt-5 inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#0F172A] text-white text-xs font-bold shadow-sm"
+                >
+                  <PlusCircle className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Submit Project</span>
+                </Link>
+              </div>
+            ) : (
+              <>
+                {/* 1. Hero Spotlight Billboard Carousel */}
+                <PlayStoreHeroBanner
+                  featuredProjects={spotlightProjects}
+                  onSelectProject={setSelectedProject}
+                />
 
-            {/* 2. Shelf Row: Recommended For You */}
-            <SmoothShelfRow
-              title="Recommended for you"
-              subtitle="Based on recent project activity and faculty reviews"
-              projects={filteredProjects.slice(0, 10)}
-              onSelectProject={setSelectedProject}
-              onSeeAll={() => setSelectedCategory("All")}
-            />
+                {/* 2. Shelf Row: Recommended For You */}
+                <SmoothShelfRow
+                  title="Recommended for you"
+                  subtitle="Based on recent project activity and faculty reviews"
+                  projects={filteredProjects.slice(0, 10)}
+                  onSelectProject={setSelectedProject}
+                  onSeeAll={() => setSelectedCategory("All")}
+                />
+              </>
+            )}
 
             {/* 3. Shelf Row: Web Applications */}
             {webApps.length > 0 && (

@@ -11,7 +11,7 @@ import {
 } from "firebase/firestore";
 import { db } from "./config";
 import { StudentProfile, Project } from "./types";
-import { generateStudentCode, FEATURED_PROJECTS, createEmptyStudentProfile } from "../data/mockData";
+import { generateStudentCode, createEmptyStudentProfile } from "../data/mockData";
 
 /** Fields only the Host console (Admin SDK) may set — security rules reject student writes to them. */
 const PROTECTED_PROJECT_FIELDS = ["featured", "reviewNotes", "reviewedBy", "reviewedAt", "reviewHistory", "publishedDate"] as const;
@@ -316,10 +316,6 @@ export class FirestoreService {
         console.warn("LocalStorage getProjectById failed:", err);
       }
     }
-
-    // 3. Fallback to mock FEATURED_PROJECTS
-    const mock = FEATURED_PROJECTS.find((p) => p.id === id || p.slug === id);
-    if (mock) return mock;
 
     return null;
   }

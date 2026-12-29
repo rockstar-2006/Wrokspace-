@@ -50,7 +50,7 @@ export default function MarketplaceCarouselProfileSection() {
       category: "systems",
       title: "HyperScale Vector DB",
       subtitle: "SIMD In-Memory Search Engine",
-      author: "Aarav Sharma • IIT Madras '25",
+      author: "Aarav Sharma • SMVITM '25",
       tag: "Go • Rust • SIMD • Raft",
       badge: "DISTRIBUTED SYS",
       stars: "12.1K ★",
@@ -498,7 +498,7 @@ export default function MarketplaceCarouselProfileSection() {
               </span>
             </div>
             <p className="text-xs text-[#8E929E] mt-0.5 font-medium">
-              Aarav Sharma • Stanford / IIT Madras &apos;26 Fellow
+              Aarav Sharma • SMVITM &apos;26 Fellow
             </p>
           </div>
 
