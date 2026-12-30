@@ -33,7 +33,7 @@ export default function ModernBottomNav({ activeTab }: BottomNavProps) {
     },
     {
       name: "Projects",
-      href: "/dashboard#all",
+      href: "/showcase",
       icon: FolderGit2,
       isActive: activeTab === "projects",
     },

@@ -4,9 +4,9 @@ import "./globals.css";
 import Providers from "@/components/Providers";
 
 export const metadata: Metadata = {
-  title: "ProjectHub — A place to display your masterpiece",
+  title: "ProjectHub — Dept. of AI & DS, SMVITM",
   description:
-    "Curated registry for college department innovation: web apps, Android APKs, AI models, and robotics. Built for students, judges, and visitors.",
+    "Official student project showcase and submission portal of the Department of Artificial Intelligence and Data Science, Shri Madhwa Vadiraja Institute of Technology & Management (SMVITM).",
 };
 
 export default function RootLayout({

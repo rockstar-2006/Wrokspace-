@@ -5,6 +5,7 @@ import Image from "next/image";
 import { motion } from "framer-motion";
 import { Star, Code2, Sparkles, ExternalLink } from "lucide-react";
 import { Project } from "@/lib/firebase/types";
+import { getTeamNamesText, getRealRatingSummary } from "@/lib/utils/projectMeta";
 
 interface PlayStoreCardProps {
   project: Project;
@@ -19,8 +20,11 @@ export default function PlayStoreCard({
   layout = "vertical",
   rank,
 }: PlayStoreCardProps) {
-  const ratingScore = project.stars ? (4.3 + (project.stars % 7) * 0.1).toFixed(1) : "4.9";
-  const viewsDisplay = project.views ? (project.views > 999 ? `${(project.views / 1000).toFixed(1)}k` : `${project.views}`) : "1.2k";
+  const ratingSummary = getRealRatingSummary(project);
+  const ratingScore = ratingSummary.label;
+  const teamNames = getTeamNamesText(project);
+  const viewsNum = typeof project.views === "number" ? project.views : 0;
+  const viewsDisplay = viewsNum > 999 ? `${(viewsNum / 1000).toFixed(1)}k` : `${viewsNum}`;
 
   // ═══════════════ HORIZONTAL LEADERBOARD CARD ═══════════════
   if (layout === "horizontal") {
@@ -80,8 +84,11 @@ export default function PlayStoreCard({
               )}
             </div>
 
-            <p className="text-xs text-slate-500 truncate mt-0.5 font-medium">
-              {project.author?.name || "Student Innovator"} <span className="text-slate-300">•</span> {project.category}
+            <p
+              title={teamNames}
+              className="text-xs text-slate-500 truncate mt-0.5 font-medium"
+            >
+              {teamNames} <span className="text-slate-300">•</span> {project.category}
             </p>
 
             <div className="flex items-center gap-2.5 mt-1 text-[11px] text-slate-600">
@@ -178,9 +185,12 @@ export default function PlayStoreCard({
             {project.title}
           </h4>
 
-          {/* Author */}
-          <p className="text-xs text-slate-500 truncate mt-0.5 font-medium">
-            {project.author?.name || "Student Innovator"}
+          {/* Team Members */}
+          <p
+            title={teamNames}
+            className="text-xs text-slate-500 line-clamp-1 mt-0.5 font-medium"
+          >
+            {teamNames}
           </p>
         </div>
 

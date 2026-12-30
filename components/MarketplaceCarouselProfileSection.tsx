@@ -37,7 +37,7 @@ export default function MarketplaceCarouselProfileSection() {
       category: "ai",
       title: "Neural Canvas AI",
       subtitle: "Generative WebGL & Diffusers",
-      author: "Priya Narang • Stanford '26",
+      author: "Priya Narang • AI & DS, SMVITM '26",
       tag: "Next.js 14 • PyTorch • WebGL",
       badge: "AI VISION",
       stars: "18.4K ★",
@@ -50,7 +50,7 @@ export default function MarketplaceCarouselProfileSection() {
       category: "systems",
       title: "HyperScale Vector DB",
       subtitle: "SIMD In-Memory Search Engine",
-      author: "Aarav Sharma • SMVITM '25",
+      author: "Aarav Sharma • AI & DS, SMVITM '25",
       tag: "Go • Rust • SIMD • Raft",
       badge: "DISTRIBUTED SYS",
       stars: "12.1K ★",
@@ -63,7 +63,7 @@ export default function MarketplaceCarouselProfileSection() {
       category: "ai",
       title: "Autonomous Agent Swarm",
       subtitle: "Multi-Agent Workflow Mesh",
-      author: "Samira Khan • MIT '26",
+      author: "Samira Khan • AI & DS, SMVITM '26",
       tag: "Python • LangChain • FastAPI",
       badge: "LLM SWARMS",
       stars: "9.8K ★",
@@ -76,7 +76,7 @@ export default function MarketplaceCarouselProfileSection() {
       category: "graphics",
       title: "Spatial 3D Canvas Engine",
       subtitle: "Realtime Shaders & WebGPU",
-      author: "Rhea Sen • UC Berkeley '26",
+      author: "Rhea Sen • AI & DS, SMVITM '26",
       tag: "Three.js • WebGPU • GLSL",
       badge: "WEBGL & 3D",
       stars: "14.5K ★",
@@ -498,7 +498,7 @@ export default function MarketplaceCarouselProfileSection() {
               </span>
             </div>
             <p className="text-xs text-[#8E929E] mt-0.5 font-medium">
-              Aarav Sharma • SMVITM &apos;26 Fellow
+              Aarav Sharma • Dept. of AI &amp; DS, SMVITM
             </p>
           </div>
 

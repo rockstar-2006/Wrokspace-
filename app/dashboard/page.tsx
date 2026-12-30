@@ -16,11 +16,11 @@ import PageTransitionWrapper from "@/components/animations/PageTransitionWrapper
 import ParallaxContainer from "@/components/animations/ParallaxContainer";
 import { Project, ProjectCategory } from "@/lib/firebase/types";
 import { useAuth } from "@/lib/context/AuthContext";
-import { FirestoreService, isUserProjectOwnerOrMember } from "@/lib/firebase/firestoreService";
+import { FirestoreService } from "@/lib/firebase/firestoreService";
 import { gsap, Flip, ScrollTrigger } from "@/lib/gsapUtils";
 
 export default function StudentDashboardPage() {
-  const { user, profile, isLoading } = useAuth();
+  const { user, isLoading } = useAuth();
   const router = useRouter();
 
   // Auth guard — redirect unauthenticated users to login
@@ -57,33 +57,43 @@ export default function StudentDashboardPage() {
     return () => ctx.revert();
   }, []);
 
-  // Load only the logged-in student's own projects (as owner/leader or team member).
-  // Published projects from other students are shown exclusively on the /showcase page.
+  // Every student dashboard shows ONLY Published projects (view-only).
+  // Drafts, Pending review, and editing stay exclusively inside /dashboard/my-projects.
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (isLoading) return;
 
+    const excludedIds = new Set([
+      "proj-demo-showcase",
+      "proj-journeybuddy",
+      "proj-mindshift",
+      "proj-cropmate",
+      "proj-mauri",
+      "proj-ambucare",
+      "proj-aavarta",
+      "proj-matricare",
+      "proj-campusbot",
+      "proj-agrivision",
+    ]);
+
     const loadProjects = async () => {
       setIsLoadingProjects(true);
       try {
-        if (!user?.uid) {
-          setProjectsList([]);
-          return;
-        }
-
-        // Fetch only projects where this student is the owner or a team member.
-        // FirestoreService.getUserProjects trusts the server response (even when empty)
-        // and only falls back to projecthub_projects_${uid} when offline.
-        const dbProjects = await FirestoreService.getUserProjects(user.uid, profile);
-
-        const visible = dbProjects.filter((p) =>
-          isUserProjectOwnerOrMember(p, user.uid, profile)
+        const dbProjects = await FirestoreService.getPublishedProjects();
+        const visible = dbProjects.filter(
+          (p) => p && p.id && !excludedIds.has(p.id) && p.status === "Published"
         );
-        visible.sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
+        visible.sort((a, b) => {
+          const featuredDiff = Number(Boolean(b.featured)) - Number(Boolean(a.featured));
+          if (featuredDiff !== 0) return featuredDiff;
+          return (b.publishedDate || b.updatedAt || b.createdAt || "").localeCompare(
+            a.publishedDate || a.updatedAt || a.createdAt || ""
+          );
+        });
 
         setProjectsList(visible);
       } catch (err) {
-        console.warn("Failed to load projects:", err);
+        console.warn("Failed to load published projects:", err);
         setProjectsList([]);
       } finally {
         setIsLoadingProjects(false);
@@ -91,7 +101,7 @@ export default function StudentDashboardPage() {
     };
 
     loadProjects();
-  }, [isLoading, user?.uid, profile?.studentCode, profile?.usn, profile?.email]);
+  }, [isLoading, user?.uid]);
 
   // Layout morphing between Grid and List views via GSAP Flip
   const handleToggleViewMode = (mode: "grid" | "list") => {
@@ -193,7 +203,7 @@ export default function StudentDashboardPage() {
             <div className="flex items-center gap-2.5">
               <span className="text-amber-500 text-lg leading-none">✦</span>
               <SplitTextHeading as="h2" className="text-xl sm:text-2xl font-black tracking-tight text-[#0F172A]">
-                Your Projects
+                Published Projects
               </SplitTextHeading>
             </div>
 
@@ -261,6 +271,7 @@ export default function StudentDashboardPage() {
                   key={project.id}
                   project={project}
                   compact={viewMode === "list"}
+                  viewOnly
                 />
               ))}
             </div>
@@ -270,11 +281,11 @@ export default function StudentDashboardPage() {
                 <Sparkles className="w-7 h-7" />
               </div>
               <p className="font-bold text-slate-800 text-base">
-                {projectsList.length === 0 ? "No projects submitted yet" : "No matching projects found"}
+                {projectsList.length === 0 ? "No published projects yet" : "No matching projects found"}
               </p>
               <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
                 {projectsList.length === 0
-                  ? "Be the first student to showcase your innovation and publish your capstone project!"
+                  ? "Approved student projects will appear here for everyone to explore once published."
                   : "Try selecting a different category or clearing your search filters."}
               </p>
               <div className="mt-5 flex items-center justify-center gap-3">

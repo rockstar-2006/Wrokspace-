@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, Code2 } from "lucide-react";
 import { Project } from "@/lib/firebase/types";
+import { getTeamNamesText } from "@/lib/utils/projectMeta";
 import { gsap } from "@/lib/gsapUtils";
 import ScrambleText from "@/components/animations/ScrambleText";
 
@@ -14,6 +15,7 @@ interface ProjectCardProps {
   className?: string;
   isInteractive?: boolean;
   compact?: boolean;
+  viewOnly?: boolean;
 }
 
 export default function ProjectCard({
@@ -22,10 +24,14 @@ export default function ProjectCard({
   className = "",
   isInteractive = true,
   compact = false,
+  viewOnly = false,
 }: ProjectCardProps) {
   const isPublished = project.status === "Published";
   const isPending = project.status === "Pending review" || project.status === "Under Review";
   const cardShellRef = useRef<HTMLDivElement>(null);
+  const detailHref = viewOnly
+    ? `/projects/${project.id}?view=readonly`
+    : `/projects/${project.id}`;
 
   React.useEffect(() => {
     return () => {
@@ -135,7 +141,7 @@ export default function ProjectCard({
     }
 
     return (
-      <Link href={`/projects/${project.id}`} className="block">
+      <Link href={detailHref} className="block">
         {compactContent}
       </Link>
     );
@@ -348,11 +354,12 @@ export default function ProjectCard({
                   <p className="text-xs font-bold text-slate-900 truncate leading-tight">
                     {project.author?.name || "Student Creator"}
                   </p>
-                  {project.author?.studentCode && (
-                    <p className="text-[10px] font-medium text-slate-400 truncate">
-                      {project.author.studentCode}
-                    </p>
-                  )}
+                  <p
+                    title={getTeamNamesText(project)}
+                    className="text-[10px] font-medium text-slate-400 truncate"
+                  >
+                    {getTeamNamesText(project)}
+                  </p>
                 </div>
               </div>
 
@@ -376,7 +383,7 @@ export default function ProjectCard({
   }
 
   return (
-    <Link href={`/projects/${project.id}`} className="block">
+    <Link href={detailHref} className="block">
       {cardContent}
     </Link>
   );

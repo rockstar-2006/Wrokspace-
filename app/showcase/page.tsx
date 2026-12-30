@@ -36,12 +36,11 @@ import PlayStoreTopCharts from "@/components/showcase/PlayStoreTopCharts";
 import SmoothShelfRow from "@/components/showcase/SmoothShelfRow";
 import { Project, ProjectCategory } from "@/lib/firebase/types";
 import { FirestoreService } from "@/lib/firebase/firestoreService";
-import { useAuth } from "@/lib/context/AuthContext";
+import { getTeamNamesText, getRealRatingSummary } from "@/lib/utils/projectMeta";
 
 type ShowcaseTab = "for-you" | "top-charts" | "categories" | "editors-choice" | "wishlist";
 
 export default function PlayStoreShowcasePage() {
-  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<ShowcaseTab>("for-you");
   const [selectedCategory, setSelectedCategory] = useState<ProjectCategory>("All");
   const [searchQuery, setSearchQuery] = useState("");
@@ -96,17 +95,16 @@ export default function PlayStoreShowcasePage() {
 
       const isVisibleShowcaseProject = (p: Project) => {
         if (!p || !p.id || excludedIds.has(p.id)) return false;
-        if (p.status === "Published") return true;
-        if (user?.uid && p.ownerId === user.uid) return true;
-        return false;
+        return p.status === "Published";
       };
 
       if (typeof window !== "undefined") {
-        // Clear old cache key that could still hold the removed demo project
+        // Clear old cache keys that could hold removed demo or unpublished projects
         sessionStorage.removeItem("projecthub_showcase_cache");
+        sessionStorage.removeItem("projecthub_showcase_cache_v2");
 
         if (!force) {
-          const cacheRaw = sessionStorage.getItem("projecthub_showcase_cache_v2");
+          const cacheRaw = sessionStorage.getItem("projecthub_showcase_cache_v3");
           if (cacheRaw) {
             const cached = JSON.parse(cacheRaw);
             if (Array.isArray(cached) && cached.length > 0) {
@@ -118,32 +116,19 @@ export default function PlayStoreShowcasePage() {
         }
       }
 
-      const userKey = user?.uid ? `projecthub_projects_${user.uid}` : null;
-      const stored = typeof window !== "undefined" && userKey ? localStorage.getItem(userKey) : null;
-      const userProjects: Project[] = stored ? JSON.parse(stored) : [];
-
-      let dbProjects: Project[] = [];
-      try {
-        dbProjects = await FirestoreService.getAllDashboardProjects(user?.uid);
-      } catch (err) {
-        console.warn("Firestore fetch note:", err);
-      }
-
-      const map = new Map<string, Project>();
-      dbProjects.forEach((p) => {
-        if (p && p.id) map.set(p.id, p);
+      const dbProjects = await FirestoreService.getPublishedProjects();
+      const visible = dbProjects.filter(isVisibleShowcaseProject);
+      visible.sort((a, b) => {
+        const featuredDiff = Number(Boolean(b.featured)) - Number(Boolean(a.featured));
+        if (featuredDiff !== 0) return featuredDiff;
+        return (b.publishedDate || b.updatedAt || b.createdAt || "").localeCompare(
+          a.publishedDate || a.updatedAt || a.createdAt || ""
+        );
       });
-      userProjects.forEach((p) => {
-        if (p && p.id && user?.uid && p.ownerId === user.uid && !map.has(p.id)) {
-          map.set(p.id, p);
-        }
-      });
-
-      const visible = Array.from(map.values()).filter(isVisibleShowcaseProject);
 
       setProjectsList(visible);
       try {
-        sessionStorage.setItem("projecthub_showcase_cache_v2", JSON.stringify(visible));
+        sessionStorage.setItem("projecthub_showcase_cache_v3", JSON.stringify(visible));
       } catch {}
     } catch (err) {
       console.warn("Failed to load showcase projects:", err);
@@ -151,7 +136,7 @@ export default function PlayStoreShowcasePage() {
     } finally {
       setIsLoading(false);
     }
-  }, [user?.uid]);
+  }, []);
 
   useEffect(() => {
     loadAllProjects(false);
@@ -167,8 +152,8 @@ export default function PlayStoreShowcasePage() {
         proj.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         proj.subtitle?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         proj.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        proj.tags.some((t) => t.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        proj.author?.name?.toLowerCase().includes(searchQuery.toLowerCase());
+        (proj.tags || []).some((t) => t.toLowerCase().includes(searchQuery.toLowerCase())) ||
+        getTeamNamesText(proj).toLowerCase().includes(searchQuery.toLowerCase());
 
       return matchesCategory && matchesSearch;
     });
@@ -624,8 +609,8 @@ export default function PlayStoreShowcasePage() {
                       <h3 className="font-extrabold text-base text-slate-900 group-hover:text-emerald-700 transition-colors">
                         {project.title}
                       </h3>
-                      <p className="text-xs text-emerald-700 font-semibold mt-0.5">
-                        {project.author?.name} • {project.category}
+                      <p className="text-xs text-emerald-700 font-semibold mt-0.5 line-clamp-1">
+                        {getTeamNamesText(project)} • {project.category}
                       </p>
                       <p className="text-xs text-slate-600 line-clamp-2 mt-2 leading-relaxed">
                         {project.description}
@@ -633,8 +618,13 @@ export default function PlayStoreShowcasePage() {
                     </div>
 
                     <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs">
-                      <span className="font-mono text-slate-400">
-                        {project.stars || 400}+ Stars
+                      <span className="font-mono text-slate-500">
+                        {(() => {
+                          const r = getRealRatingSummary(project);
+                          return r.average !== null
+                            ? `${r.label} ★ (${r.count})`
+                            : "No ratings yet";
+                        })()}
                       </span>
                       <span className="font-bold text-emerald-700 flex items-center gap-1">
                         <span>Inspect Dossier</span>
@@ -715,6 +705,37 @@ export default function PlayStoreShowcasePage() {
             onToggleWishlist={handleToggleWishlist}
             onOpenProject={(proj) => {
               setSelectedProject(proj);
+            }}
+            onRatingUpdated={(projectId, summary) => {
+              setProjectsList((prev) => {
+                const updated = prev.map((p) =>
+                  p.id === projectId
+                    ? {
+                        ...p,
+                        ratingAvg: summary.average ?? undefined,
+                        ratingCount: summary.count,
+                        ratingCounts: summary.counts,
+                      }
+                    : p
+                );
+                try {
+                  sessionStorage.setItem(
+                    "projecthub_showcase_cache_v3",
+                    JSON.stringify(updated)
+                  );
+                } catch {}
+                return updated;
+              });
+              setSelectedProject((prev) =>
+                prev && prev.id === projectId
+                  ? {
+                      ...prev,
+                      ratingAvg: summary.average ?? undefined,
+                      ratingCount: summary.count,
+                      ratingCounts: summary.counts,
+                    }
+                  : prev
+              );
             }}
           />
         )}

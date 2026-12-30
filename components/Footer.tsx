@@ -24,7 +24,7 @@ export default function Footer() {
             </Link>
 
             <p className="mt-4 text-xs sm:text-sm text-[#71747E] leading-relaxed max-w-md">
-              A place to display your masterpiece. Curated project showcase, developer portfolio registry, and collaboration marketplace.
+              Official student project showcase and submission platform of the Department of Artificial Intelligence and Data Science, Shri Madhwa Vadiraja Institute of Technology &amp; Management (SMVITM).
             </p>
           </div>
 
@@ -68,7 +68,7 @@ export default function Footer() {
               Governance
             </h4>
             <p className="text-xs text-[#71747E] leading-relaxed mb-4">
-              Google OAuth SSO restricted to college domain. Zero proprietary hosting lock-in.
+              Maintained by the Department of Artificial Intelligence and Data Science, Shri Madhwa Vadiraja Institute of Technology &amp; Management (SMVITM).
             </p>
             <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-bold">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -79,8 +79,8 @@ export default function Footer() {
 
         {/* Bottom Credits */}
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#8E929E]">
-          <p>© 2026 College Department of Computer Science. All rights reserved.</p>
-          <p>Inspired by Pallet Ross • Crafted with Plus Jakarta Sans &amp; Framer Motion</p>
+          <p>© 2026 Department of Artificial Intelligence and Data Science, Shri Madhwa Vadiraja Institute of Technology &amp; Management (SMVITM). All rights reserved.</p>
+          <p>SMVITM • Dept. of AI &amp; DS Project Hub</p>
         </div>
       </div>
     </footer>

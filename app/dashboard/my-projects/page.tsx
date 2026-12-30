@@ -566,7 +566,7 @@ export default function MyProjectsPage() {
                       status={proj.status}
                       projectId={proj.id}
                       updatedAt={proj.updatedAt}
-                      department={profile?.department || "Dept. of Engineering"}
+                      department={profile?.department || "Department of Artificial Intelligence and Data Science, SMVITM"}
                       mentorName={(proj as any).mentorName || (proj as any).guide}
                     />
                   </div>

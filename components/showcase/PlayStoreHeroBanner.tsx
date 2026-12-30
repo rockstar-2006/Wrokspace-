@@ -5,6 +5,12 @@ import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import { Star, Download, Sparkles, ChevronLeft, ChevronRight, Award, ExternalLink, ShieldCheck, Play } from "lucide-react";
 import { Project } from "@/lib/firebase/types";
+import { normalizeExternalUrl } from "@/lib/utils/url";
+import {
+  getTeamNamesText,
+  getRealRatingSummary,
+  OFFICIAL_ATTRIBUTION,
+} from "@/lib/utils/projectMeta";
 
 interface PlayStoreHeroBannerProps {
   featuredProjects: Project[];
@@ -116,16 +122,28 @@ export default function PlayStoreHeroBanner({
             </p>
 
             {/* Quick Metrics */}
-            <div className="flex items-center gap-3.5 text-xs text-slate-300 pt-1">
-              <div className="flex items-center gap-1 font-bold text-amber-400 bg-amber-400/10 px-2 py-0.5 rounded-md border border-amber-400/20">
-                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                <span>{activeProject.stars ? (4.3 + (activeProject.stars % 7) * 0.1).toFixed(1) : "4.9"}</span>
-              </div>
-              <span className="text-slate-600">•</span>
-              <span className="text-emerald-400 font-semibold">{activeProject.views ? `${activeProject.views}+ Views` : "2.4K+ Views"}</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-slate-400">By {activeProject.author?.name || "Student Innovator"}</span>
-            </div>
+            {(() => {
+              const ratingSummary = getRealRatingSummary(activeProject);
+              const teamNames = getTeamNamesText(activeProject);
+              return (
+                <div className="flex items-center gap-3.5 text-xs text-slate-300 pt-1 flex-wrap">
+                  <div className="flex items-center gap-1 font-bold text-amber-400 bg-amber-400/10 px-2 py-0.5 rounded-md border border-amber-400/20">
+                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                    <span>
+                      {ratingSummary.average !== null
+                        ? `${ratingSummary.label} (${ratingSummary.count})`
+                        : "New"}
+                    </span>
+                  </div>
+                  <span className="text-slate-600">•</span>
+                  <span className="text-emerald-400 font-semibold">
+                    {typeof activeProject.views === "number" ? activeProject.views : 0} Views
+                  </span>
+                  <span className="text-slate-600">•</span>
+                  <span className="text-slate-300">By {teamNames}</span>
+                </div>
+              );
+            })()}
 
             {/* CTAs */}
             <div className="flex items-center gap-3 pt-3 flex-wrap">
@@ -140,17 +158,21 @@ export default function PlayStoreHeroBanner({
                 <span>View Project Details</span>
               </motion.button>
 
-              {activeProject.liveUrl && (
-                <a
-                  href={activeProject.liveUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-11 px-5 rounded-full bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm flex items-center gap-1.5 backdrop-blur-md border border-white/20 hover:border-white/40 transition-all"
-                >
-                  <span>Visit Live Website</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
+              {(() => {
+                const heroLiveHref = normalizeExternalUrl(activeProject.liveUrl || activeProject.demoUrl);
+                if (!heroLiveHref) return null;
+                return (
+                  <a
+                    href={heroLiveHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-11 px-5 rounded-full bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm flex items-center gap-1.5 backdrop-blur-md border border-white/20 hover:border-white/40 transition-all"
+                  >
+                    <span>Visit Live Website</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                );
+              })()}
             </div>
           </motion.div>
         </AnimatePresence>
@@ -182,7 +204,7 @@ export default function PlayStoreHeroBanner({
               </span>
               <h4 className="font-extrabold text-base truncate">{activeProject.title}</h4>
               <p className="text-[11px] text-slate-300 truncate mt-0.5 font-medium">
-                {activeProject.author?.college || "Department of Engineering"}
+                {OFFICIAL_ATTRIBUTION}
               </p>
             </div>
           </motion.div>

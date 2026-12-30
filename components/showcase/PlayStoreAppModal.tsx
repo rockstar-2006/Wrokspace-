@@ -29,6 +29,14 @@ import {
   Heart
 } from "lucide-react";
 import { Project } from "@/lib/firebase/types";
+import { normalizeExternalUrl, resolveApkDownloadUrl } from "@/lib/utils/url";
+import {
+  getAllTeamMembers,
+  getTeamNamesText,
+  getAnonymousVoterId,
+  OFFICIAL_ATTRIBUTION,
+} from "@/lib/utils/projectMeta";
+import ProjectVideoPlayer from "@/components/shared/ProjectVideoPlayer";
 
 interface PlayStoreAppModalProps {
   project: Project | null;
@@ -36,6 +44,10 @@ interface PlayStoreAppModalProps {
   isWishlisted?: boolean;
   onToggleWishlist?: (projectId: string) => void;
   onOpenProject?: (project: Project) => void;
+  onRatingUpdated?: (
+    projectId: string,
+    summary: { average: number | null; count: number; counts: Record<string, number> }
+  ) => void;
 }
 
 export default function PlayStoreAppModal({
@@ -44,23 +56,72 @@ export default function PlayStoreAppModal({
   isWishlisted = false,
   onToggleWishlist,
   onOpenProject,
+  onRatingUpdated,
 }: PlayStoreAppModalProps) {
   const [activeScreenshot, setActiveScreenshot] = useState(0);
-  const [installStatus, setInstallStatus] = useState<"idle" | "downloading" | "installed">("idle");
-  const [installProgress, setInstallProgress] = useState(0);
-  const [installStepMessage, setInstallStepMessage] = useState("Preparing demo...");
   const [userRating, setUserRating] = useState<number | null>(null);
+  const [ratingAvg, setRatingAvg] = useState<number | null>(null);
+  const [ratingCount, setRatingCount] = useState<number>(0);
+  const [ratingCounts, setRatingCounts] = useState<Record<string, number>>({
+    "1": 0,
+    "2": 0,
+    "3": 0,
+    "4": 0,
+    "5": 0,
+  });
+  const [isSubmittingRating, setIsSubmittingRating] = useState(false);
+  const [ratingMessage, setRatingMessage] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [activeDetailTab, setActiveDetailTab] = useState<"overview" | "architecture" | "safety" | "evaluations">("overview");
 
   useEffect(() => {
-    // Reset state when project changes
-    setInstallStatus("idle");
-    setInstallProgress(0);
     setActiveScreenshot(0);
-    setUserRating(null);
     setCopiedLink(false);
     setActiveDetailTab("overview");
+    setRatingMessage(null);
+
+    if (!project?.id) return;
+
+    // Seed with values already on the project document
+    const initCount =
+      typeof project.ratingCount === "number" && project.ratingCount > 0 ? project.ratingCount : 0;
+    const initAvg =
+      initCount > 0 && typeof project.ratingAvg === "number" && Number.isFinite(project.ratingAvg)
+        ? Number(project.ratingAvg.toFixed(1))
+        : null;
+    setRatingCount(initCount);
+    setRatingAvg(initAvg);
+    setRatingCounts(
+      project.ratingCounts && typeof project.ratingCounts === "object"
+        ? {
+            "1": Number(project.ratingCounts["1"]) || 0,
+            "2": Number(project.ratingCounts["2"]) || 0,
+            "3": Number(project.ratingCounts["3"]) || 0,
+            "4": Number(project.ratingCounts["4"]) || 0,
+            "5": Number(project.ratingCounts["5"]) || 0,
+          }
+        : { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 }
+    );
+    setUserRating(null);
+
+    // Fetch live real rating breakdown (no login required)
+    let cancelled = false;
+    const voterId = getAnonymousVoterId();
+    const qs = voterId ? `?voterId=${encodeURIComponent(voterId)}` : "";
+    fetch(`/api/projects/${encodeURIComponent(project.id)}/rate${qs}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || cancelled) return;
+        setRatingAvg(typeof data.average === "number" ? data.average : null);
+        setRatingCount(typeof data.count === "number" ? data.count : 0);
+        if (data.counts) setRatingCounts(data.counts);
+        if (typeof data.userRating === "number") setUserRating(data.userRating);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
   }, [project?.id]);
 
   useEffect(() => {
@@ -83,62 +144,85 @@ export default function PlayStoreAppModal({
 
   if (!project) return null;
 
-  // Friendly live demo launcher simulator
-  const handleLaunchClick = () => {
-    if (installStatus === "installed") {
-      if (project.liveUrl) {
-        window.open(project.liveUrl, "_blank", "noopener,noreferrer");
-      } else if (project.githubUrl) {
-        window.open(project.githubUrl, "_blank", "noopener,noreferrer");
-      } else if (project.apkDownloadUrl) {
-        window.open(project.apkDownloadUrl, "_blank", "noopener,noreferrer");
-      }
-      return;
-    }
+  const liveHref = normalizeExternalUrl(project.liveUrl || project.demoUrl);
+  const githubHref = normalizeExternalUrl(project.githubUrl);
+  const videoHref = normalizeExternalUrl(project.videoUrl);
+  const apkInfo = resolveApkDownloadUrl(project.apkDownloadUrl);
 
-    setInstallStatus("downloading");
-    setInstallProgress(25);
-    setInstallStepMessage("Connecting to demo server...");
-
-    const steps = [
-      { pct: 50, msg: "Loading project files..." },
-      { pct: 85, msg: "Starting demo environment..." },
-      { pct: 100, msg: "Demo ready!" },
-    ];
-
-    let currentStepIdx = 0;
-    const interval = setInterval(() => {
-      if (currentStepIdx < steps.length) {
-        setInstallProgress(steps[currentStepIdx].pct);
-        setInstallStepMessage(steps[currentStepIdx].msg);
-        currentStepIdx++;
-      } else {
-        clearInterval(interval);
-        setInstallStatus("installed");
-      }
-    }, 400);
-  };
+  const primaryAction: "live" | "apk" | "video" | "github" | "none" = liveHref
+    ? "live"
+    : apkInfo.url
+    ? "apk"
+    : videoHref
+    ? "video"
+    : githubHref
+    ? "github"
+    : "none";
 
   const handleShare = () => {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(window.location.href);
+      const shareUrl = `${window.location.origin}/projects/${project.id}?view=readonly`;
+      navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2200);
     }
   };
 
-  const screenshots = project.galleryImages && project.galleryImages.length > 0
-    ? project.galleryImages
-    : [
-        project.image,
-        "https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=800&q=80",
-      ];
+  const screenshots =
+    project.galleryImages && project.galleryImages.length > 0
+      ? project.galleryImages
+      : project.image
+      ? [project.image]
+      : [];
 
-  const ratingScore = project.stars ? (4.3 + (project.stars % 7) * 0.1).toFixed(1) : "4.9";
-  const reviewsCount = project.views ? Math.floor(project.views / 2.3) : 647;
-  const downloadCount = project.views ? `${Math.floor(project.views * 1.5)}+` : "2,235+";
+  const allMembers = getAllTeamMembers(project);
+  const teamNamesText = getTeamNamesText(project);
+  const ratingScoreLabel = ratingAvg !== null ? ratingAvg.toFixed(1) : "New";
+  const viewsLabel = `${typeof project.views === "number" ? project.views : 0}`;
+
+  const handleRateProject = async (starVal: number) => {
+    if (isSubmittingRating) return;
+    const voterId = getAnonymousVoterId();
+    if (!voterId) {
+      setRatingMessage("Unable to save rating in this browser.");
+      return;
+    }
+
+    setIsSubmittingRating(true);
+    setRatingMessage(null);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(project.id)}/rate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rating: starVal, voterId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not submit rating.");
+      }
+
+      const nextAvg = typeof data.average === "number" ? data.average : null;
+      const nextCount = typeof data.count === "number" ? data.count : 0;
+      const nextCounts = data.counts || ratingCounts;
+
+      setUserRating(starVal);
+      setRatingAvg(nextAvg);
+      setRatingCount(nextCount);
+      setRatingCounts(nextCounts);
+      setRatingMessage("Thanks! Your rating has been saved.");
+      if (onRatingUpdated) {
+        onRatingUpdated(project.id, {
+          average: nextAvg,
+          count: nextCount,
+          counts: nextCounts,
+        });
+      }
+    } catch (err: any) {
+      setRatingMessage(err?.message || "Failed to submit rating. Please try again.");
+    } finally {
+      setIsSubmittingRating(false);
+    }
+  };
 
   return (
     <motion.div
@@ -252,11 +336,11 @@ export default function PlayStoreAppModal({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 mt-1.5 text-sm text-emerald-700 font-semibold">
-                  <span>{project.author?.name || "Student Innovator"}</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5 text-sm text-emerald-700 font-semibold">
+                  <span>{teamNamesText}</span>
                   <span className="text-slate-300">•</span>
                   <span className="text-slate-500 text-xs font-normal">
-                    {project.author?.college || "SMVITM, Udupi"}
+                    {OFFICIAL_ATTRIBUTION}
                   </span>
                 </div>
 
@@ -274,19 +358,23 @@ export default function PlayStoreAppModal({
             {/* ══════ 2. HUMAN-FRIENDLY BENTO STAT CARDS ══════ */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
               
-              {/* Tile 1: Rating */}
-              <div className="p-3.5 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] bg-slate-50 border border-slate-200/80 hover:border-amber-400/50 transition-colors flex flex-col justify-between">
+              {/* Tile 1: Real Rating */}
+              <div
+                onClick={() => setActiveDetailTab("evaluations")}
+                className="p-3.5 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] bg-slate-50 border border-slate-200/80 hover:border-amber-400/50 transition-colors flex flex-col justify-between cursor-pointer"
+                title="Click to rate this project"
+              >
                 <div className="flex items-center justify-between text-slate-400 mb-1">
                   <span className="text-[11px] font-bold text-slate-600">Rating</span>
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                 </div>
                 <div>
                   <div className="text-lg font-black text-slate-900 flex items-center gap-1">
-                    <span>{ratingScore}</span>
-                    <span className="text-amber-500 text-sm">★</span>
+                    <span>{ratingScoreLabel}</span>
+                    {ratingAvg !== null && <span className="text-amber-500 text-sm">★</span>}
                   </div>
                   <span className="text-[11px] text-slate-500 block mt-0.5">
-                    {reviewsCount} reviews
+                    {ratingCount} {ratingCount === 1 ? "rating" : "ratings"}
                   </span>
                 </div>
               </div>
@@ -299,7 +387,7 @@ export default function PlayStoreAppModal({
                 </div>
                 <div>
                   <div className="text-lg font-black text-slate-900">
-                    {downloadCount}
+                    {viewsLabel}
                   </div>
                   <span className="text-[11px] text-slate-500 block mt-0.5">
                     Total visitors
@@ -341,42 +429,92 @@ export default function PlayStoreAppModal({
 
             </div>
 
-            {/* ══════ 3. ACTION BUTTONS ══════ */}
+            {/* ══════ 3. ACTION BUTTONS (Real Direct Links — View-Only) ══════ */}
             <div className="mt-5 flex flex-wrap items-center gap-3">
-              {/* Primary Action Button */}
-              <button
-                type="button"
-                onClick={handleLaunchClick}
-                className={`flex-1 min-w-[200px] h-12 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] font-bold text-sm flex items-center justify-center gap-2.5 transition-all duration-300 shadow-md ${
-                  installStatus === "installed"
-                    ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-500/25 ring-2 ring-emerald-400/40"
-                    : installStatus === "downloading"
-                    ? "bg-slate-100 text-slate-800 border border-slate-200 cursor-wait text-xs"
-                    : "bg-[#0F172A] hover:bg-black text-white hover:shadow-lg"
-                }`}
-              >
-                {installStatus === "downloading" ? (
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-4 h-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-                    <span>{installStepMessage} ({installProgress}%)</span>
-                  </div>
-                ) : installStatus === "installed" ? (
-                  <>
-                    <ExternalLink className="w-4 h-4" />
-                    <span>Open Live Demo in New Tab</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-4 h-4 fill-emerald-400 text-emerald-400" />
-                    <span>Try Live Demo</span>
-                  </>
-                )}
-              </button>
-
-              {/* GitHub Button */}
-              {project.githubUrl && (
+              {/* Primary Action: Opens Website directly or Downloads APK directly in one click */}
+              {primaryAction === "live" && liveHref ? (
                 <a
-                  href={project.githubUrl}
+                  href={liveHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 min-w-[200px] h-12 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] font-bold text-sm flex items-center justify-center gap-2.5 transition-all duration-200 shadow-md bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-500/25"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>Open Live Website</span>
+                </a>
+              ) : primaryAction === "apk" && apkInfo.url ? (
+                <a
+                  href={apkInfo.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  {...(apkInfo.isDirectFile ? { download: "" } : {})}
+                  className="flex-1 min-w-[200px] h-12 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] font-bold text-sm flex items-center justify-center gap-2.5 transition-all duration-200 shadow-md bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-500/25"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download App (APK)</span>
+                </a>
+              ) : primaryAction === "video" && videoHref ? (
+                <a
+                  href={videoHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 min-w-[200px] h-12 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] font-bold text-sm flex items-center justify-center gap-2.5 transition-all duration-200 shadow-md bg-[#0F172A] hover:bg-black text-white"
+                >
+                  <Play className="w-4 h-4 fill-emerald-400 text-emerald-400" />
+                  <span>Watch Demo Video</span>
+                </a>
+              ) : primaryAction === "github" && githubHref ? (
+                <a
+                  href={githubHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 min-w-[200px] h-12 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] font-bold text-sm flex items-center justify-center gap-2.5 transition-all duration-200 shadow-md bg-[#0F172A] hover:bg-black text-white"
+                >
+                  <Github className="w-4 h-4" />
+                  <span>Open Source Code</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="flex-1 min-w-[200px] h-12 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] font-bold text-xs flex items-center justify-center gap-2 bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed"
+                >
+                  <Globe className="w-4 h-4" />
+                  <span>No Live Demo or APK Provided</span>
+                </button>
+              )}
+
+              {/* APK Download (when website is primary and APK also exists) */}
+              {apkInfo.url && primaryAction !== "apk" && (
+                <a
+                  href={apkInfo.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  {...(apkInfo.isDirectFile ? { download: "" } : {})}
+                  className="h-12 px-5 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-xs sm:text-sm flex items-center gap-2 hover:bg-emerald-100 transition-all"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download APK</span>
+                </a>
+              )}
+
+              {/* Demo Video (when not already primary) */}
+              {videoHref && primaryAction !== "video" && (
+                <a
+                  href={videoHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-12 px-5 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 text-indigo-700 font-semibold text-xs sm:text-sm flex items-center gap-2 transition-all"
+                >
+                  <Play className="w-4 h-4 text-indigo-600" />
+                  <span>Watch Demo</span>
+                </a>
+              )}
+
+              {/* GitHub Source Code (when not already primary) */}
+              {githubHref && primaryAction !== "github" && (
+                <a
+                  href={githubHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="h-12 px-5 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] border border-slate-300 hover:border-slate-800 text-slate-800 font-semibold text-xs sm:text-sm flex items-center gap-2 hover:bg-slate-50 transition-all"
@@ -386,35 +524,33 @@ export default function PlayStoreAppModal({
                 </a>
               )}
 
-              {/* Live Web Demo */}
-              {project.liveUrl && (
-                <a
-                  href={project.liveUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-12 px-5 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 text-indigo-700 font-semibold text-xs sm:text-sm flex items-center gap-2 transition-all"
-                >
-                  <Globe className="w-4 h-4 text-indigo-600" />
-                  <span>Visit Website</span>
-                </a>
-              )}
-
-              {/* APK Download if available */}
-              {project.apkDownloadUrl && (
-                <a
-                  href={project.apkDownloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-12 px-4 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-xs flex items-center gap-1.5 hover:bg-emerald-100 transition-all"
-                >
-                  <Smartphone className="w-4 h-4" />
-                  <span>Download APK</span>
-                </a>
-              )}
+              {/* View-Only Full Details Page */}
+              <a
+                href={`/projects/${project.id}?view=readonly`}
+                className="h-12 px-4 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 transition-all"
+              >
+                <Eye className="w-4 h-4 text-slate-500" />
+                <span>Full Details</span>
+              </a>
             </div>
           </div>
 
+          {/* ══════ 3B. AUTO-PLAYING DEMO VIDEO (YouTube / Google Drive / MP4) ══════ */}
+          {videoHref && (
+            <div>
+              <h2 className="text-base font-bold text-slate-900 mb-3">
+                Demo Video
+              </h2>
+              <ProjectVideoPlayer
+                videoUrl={project.videoUrl}
+                title={`${project.title} — Demo Video`}
+                autoPlay
+              />
+            </div>
+          )}
+
           {/* ══════ 4. PREVIEW SCREENSHOTS ══════ */}
+          {screenshots.length > 0 && (
           <div>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-base font-bold text-slate-900">
@@ -446,6 +582,7 @@ export default function PlayStoreAppModal({
               ))}
             </div>
           </div>
+          )}
 
           {/* ══════ 5. DETAIL TABS (About, How It Works, Safety, Reviews) ══════ */}
           <div>
@@ -480,7 +617,7 @@ export default function PlayStoreAppModal({
                   activeDetailTab === "evaluations" ? "text-emerald-700 border-b-2 border-emerald-600 font-extrabold" : "hover:text-slate-900"
                 }`}
               >
-                Ratings &amp; Reviews ({reviewsCount})
+                Ratings &amp; Reviews ({ratingCount})
               </button>
             </div>
 
@@ -502,7 +639,15 @@ export default function PlayStoreAppModal({
                     Technologies Used
                   </span>
                   <div className="flex flex-wrap gap-2">
-                    {project.tags.map((tag) => (
+                    {Array.from(
+                      new Set(
+                        (project.tags || []).flatMap((t) =>
+                          typeof t === "string"
+                            ? t.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean)
+                            : []
+                        )
+                      )
+                    ).map((tag) => (
                       <span
                         key={tag}
                         className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-full text-xs font-medium transition-colors"
@@ -584,90 +729,151 @@ export default function PlayStoreAppModal({
               </div>
             )}
 
-            {/* Tab 4: Reviews */}
+            {/* Tab 4: Real Public Ratings (No Login Required) */}
             {activeDetailTab === "evaluations" && (
               <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row items-center gap-6 sm:gap-10">
                   <div className="text-center sm:text-left shrink-0">
                     <div className="text-5xl font-black text-slate-900 tracking-tight">
-                      {ratingScore}
+                      {ratingAvg !== null ? ratingAvg.toFixed(1) : "—"}
                     </div>
                     <div className="flex items-center gap-1 justify-center sm:justify-start text-amber-400 mt-1">
                       {[1, 2, 3, 4, 5].map((s) => (
-                        <Star key={s} className="w-4 h-4 fill-amber-400 text-amber-400" />
+                        <Star
+                          key={s}
+                          className={`w-4 h-4 ${
+                            ratingAvg !== null && s <= Math.round(ratingAvg)
+                              ? "fill-amber-400 text-amber-400"
+                              : "text-slate-300"
+                          }`}
+                        />
                       ))}
                     </div>
                     <div className="text-xs text-slate-500 mt-1">
-                      {reviewsCount} community ratings
+                      {ratingCount} {ratingCount === 1 ? "community rating" : "community ratings"}
                     </div>
                   </div>
 
                   <div className="flex-1 w-full space-y-1.5 text-xs text-slate-500">
-                    {[
-                      { star: 5, pct: "85%" },
-                      { star: 4, pct: "10%" },
-                      { star: 3, pct: "3%" },
-                      { star: 2, pct: "1%" },
-                      { star: 1, pct: "1%" },
-                    ].map((row) => (
-                      <div key={row.star} className="flex items-center gap-2">
-                        <span className="w-3 text-right">{row.star}</span>
-                        <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-emerald-500 rounded-full"
-                            style={{ width: row.pct }}
-                          />
+                    {[5, 4, 3, 2, 1].map((star) => {
+                      const bucket = ratingCounts[String(star)] || 0;
+                      const pct = ratingCount > 0 ? Math.round((bucket / ratingCount) * 100) : 0;
+                      return (
+                        <div key={star} className="flex items-center gap-2">
+                          <span className="w-3 text-right">{star}</span>
+                          <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500 rounded-full transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="w-8 text-right text-[11px] font-mono text-slate-400">
+                            {bucket}
+                          </span>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
-                {/* Rating Input */}
-                <div className="p-4 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] bg-slate-50 border border-slate-200/80 flex items-center justify-between flex-wrap gap-3">
-                  <div>
-                    <span className="text-xs font-bold text-slate-900 block">
-                      Rate this project
-                    </span>
-                    <span className="text-[11px] text-slate-500">
-                      Share your rating for the idea and execution
-                    </span>
+                {/* Public Rating Input (No login needed) */}
+                <div className="p-4 rounded-tl-[20px] rounded-tr-[6px] rounded-br-[20px] rounded-bl-[6px] bg-slate-50 border border-slate-200/80 space-y-2">
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <span className="text-xs font-bold text-slate-900 block">
+                        Rate this project (no login required)
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {userRating
+                          ? `You rated this ${userRating}★ — click any star to update.`
+                          : "Click a star to share your honest rating."}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((starVal) => (
+                        <button
+                          key={starVal}
+                          type="button"
+                          disabled={isSubmittingRating}
+                          onClick={() => handleRateProject(starVal)}
+                          className="p-1 hover:scale-125 transition-transform disabled:opacity-50 cursor-pointer"
+                          aria-label={`Rate ${starVal} out of 5`}
+                        >
+                          <Star
+                            className={`w-6 h-6 ${
+                              userRating && starVal <= userRating
+                                ? "fill-amber-400 text-amber-400"
+                                : "text-slate-300 hover:text-amber-300"
+                            }`}
+                          />
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
-                    {[1, 2, 3, 4, 5].map((starVal) => (
-                      <button
-                        key={starVal}
-                        onClick={() => setUserRating(starVal)}
-                        className="p-1 hover:scale-125 transition-transform"
-                      >
-                        <Star
-                          className={`w-5 h-5 ${
-                            userRating && starVal <= userRating
-                              ? "fill-amber-400 text-amber-400"
-                              : "text-slate-300 hover:text-amber-300"
-                          }`}
-                        />
-                      </button>
-                    ))}
-                  </div>
+                  {ratingMessage && (
+                    <p
+                      className={`text-[11px] font-semibold ${
+                        ratingMessage.startsWith("Thanks") ? "text-emerald-700" : "text-rose-600"
+                      }`}
+                    >
+                      {ratingMessage}
+                    </p>
+                  )}
                 </div>
               </div>
             )}
           </div>
 
-          {/* ══════ 6. PROJECT CONTACT ══════ */}
-          <div className="pt-2 border-t border-slate-100">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="p-3.5 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] bg-slate-50 border border-slate-100">
-                <span className="text-slate-500 text-[11px] block mb-0.5">Project Lead</span>
-                <span className="font-bold text-slate-900">{project.author?.name || "Student Innovator"}</span>
-                <span className="text-slate-500 block text-[11px]">{project.author?.role || "Developer"}</span>
-              </div>
-              <div className="p-3.5 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] bg-slate-50 border border-slate-100">
-                <span className="text-slate-500 text-[11px] block mb-0.5">Institution &amp; Department</span>
-                <span className="font-bold text-slate-900">{project.author?.college || "SMVITM, Udupi"}</span>
-                <span className="text-slate-500 block text-[11px]">Engineering Project Hub</span>
-              </div>
+          {/* ══════ 6. FULL TEAM & DEPARTMENT ══════ */}
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Project Team ({allMembers.length})
+              </span>
+              {project.facultyGuide && (
+                <span className="text-[11px] font-semibold text-indigo-700">
+                  Guide: {project.facultyGuide}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+              {allMembers.map((member, idx) => (
+                <div
+                  key={`${member.studentCode || member.usn || member.name}-${idx}`}
+                  className="p-3 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] bg-slate-50 border border-slate-100 flex items-center gap-2.5"
+                >
+                  <div className="w-8 h-8 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
+                    {member.avatar ? (
+                      <img
+                        src={member.avatar}
+                        alt={member.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      member.name.charAt(0).toUpperCase()
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <span className="font-bold text-slate-900 block truncate">
+                      {member.name}
+                    </span>
+                    <span className="text-slate-500 block text-[11px] truncate">
+                      {member.role || (member.isLeader ? "Team Leader" : "Team Member")}
+                      {member.usn ? ` • ${member.usn}` : ""}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="p-3.5 rounded-tl-[16px] rounded-tr-[5px] rounded-br-[16px] rounded-bl-[5px] bg-slate-50 border border-slate-100 text-xs">
+              <span className="text-slate-500 text-[11px] block mb-0.5">
+                All Rights &amp; Ownership
+              </span>
+              <span className="font-bold text-slate-900">
+                {OFFICIAL_ATTRIBUTION}
+              </span>
             </div>
           </div>
 

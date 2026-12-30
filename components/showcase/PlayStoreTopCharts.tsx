@@ -17,17 +17,19 @@ export default function PlayStoreTopCharts({
 }: PlayStoreTopChartsProps) {
   const [activeTab, setActiveTab] = useState<"top-free" | "top-rated" | "trending">("top-free");
 
-  // Sort projects depending on active tab
+  // Sort projects depending on active tab using real ratings and real views
   const sortedProjects = [...projects].sort((a, b) => {
     if (activeTab === "top-rated") {
-      return (b.stars || 0) - (a.stars || 0);
+      const avgDiff = (b.ratingAvg || 0) - (a.ratingAvg || 0);
+      if (avgDiff !== 0) return avgDiff;
+      return (b.ratingCount || 0) - (a.ratingCount || 0);
     }
     if (activeTab === "trending") {
       return (b.views || 0) - (a.views || 0);
     }
-    // top-free: balanced ranking by stars + views
-    const scoreA = (a.stars || 10) * 2 + (a.views || 50);
-    const scoreB = (b.stars || 10) * 2 + (b.views || 50);
+    // top-free: balanced ranking by real rating count, average rating, and views
+    const scoreA = (a.ratingAvg || 0) * Math.max(a.ratingCount || 0, 1) * 5 + (a.views || 0);
+    const scoreB = (b.ratingAvg || 0) * Math.max(b.ratingCount || 0, 1) * 5 + (b.views || 0);
     return scoreB - scoreA;
   });
 

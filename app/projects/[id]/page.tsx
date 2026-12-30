@@ -40,6 +40,9 @@ import ModernBottomNav from "@/components/dashboard/ModernBottomNav";
 import { Project } from "@/lib/firebase/types";
 import { useAuth } from "@/lib/context/AuthContext";
 import { FirestoreService } from "@/lib/firebase/firestoreService";
+import { normalizeExternalUrl, resolveApkDownloadUrl } from "@/lib/utils/url";
+import { OFFICIAL_ATTRIBUTION, getAllTeamMembers } from "@/lib/utils/projectMeta";
+import ProjectVideoPlayer from "@/components/shared/ProjectVideoPlayer";
 import SplitTextHeading from "@/components/animations/SplitTextHeading";
 import ScrambleText from "@/components/animations/ScrambleText";
 import TypewriterText from "@/components/animations/TypewriterText";
@@ -64,6 +67,19 @@ export default function SingleProjectDetailsPage() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isReadOnlyView, setIsReadOnlyView] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get("view");
+    const fromParam = params.get("from");
+    setIsReadOnlyView(
+      viewParam === "readonly" ||
+        fromParam === "showcase" ||
+        fromParam === "dashboard"
+    );
+  }, []);
 
   // Expandable text states for long Problem Statement & Solution
   const [isPsExpanded, setIsPsExpanded] = useState(false);
@@ -232,8 +248,15 @@ export default function SingleProjectDetailsPage() {
       activeUid === project.ownerId
   );
 
-  // Only the project owner (ownerId) can edit or delete (matches firestore.rules)
+  // Only the project owner (ownerId) can edit or delete — and never in read-only showcase/dashboard view
   const isOwner = isLeader;
+  const canManage = isOwner && !isReadOnlyView;
+
+  const liveHref = normalizeExternalUrl(project?.liveUrl || project?.demoUrl);
+  const githubHref = normalizeExternalUrl(project?.githubUrl);
+  const videoHref = normalizeExternalUrl(project?.videoUrl);
+  const apkInfo = resolveApkDownloadUrl(project?.apkDownloadUrl);
+  const pdfHref = normalizeExternalUrl(project?.presentationPdfUrl);
 
   // Construct gallery list
   const gallery =
@@ -247,20 +270,8 @@ export default function SingleProjectDetailsPage() {
     gallery.push(gallery[0]);
   }
 
-  // Construct team list
-  const teamList =
-    project?.teamMembers && project.teamMembers.length > 0
-      ? project.teamMembers
-      : project?.author?.name
-      ? [
-          {
-            name: project.author.name,
-            role: project.author.role || "Lead Creator",
-            avatar: project.author.avatar || "",
-            usn: project.author.studentCode || "",
-          },
-        ]
-      : [];
+  // Construct complete team list (leader + all team members)
+  const teamList = getAllTeamMembers(project);
 
   return (
     <div className="min-h-screen bg-[#FBFBFE] pb-28 selection:bg-[#4338CA] selection:text-white flex flex-col">
@@ -529,11 +540,11 @@ export default function SingleProjectDetailsPage() {
 
                 {/* Actions */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {project.liveUrl ? (
+                  {liveHref ? (
                     <a
-                      href={project.liveUrl}
+                      href={liveHref}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="px-4 py-2 rounded-xl bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-bold shadow-xs shadow-indigo-600/25 inline-flex items-center gap-1.5 transition-all"
                     >
                       <span>Visit Live Site</span>
@@ -541,11 +552,11 @@ export default function SingleProjectDetailsPage() {
                     </a>
                   ) : null}
 
-                  {project.githubUrl ? (
+                  {githubHref ? (
                     <a
-                      href={project.githubUrl}
+                      href={githubHref}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                     >
                       <Github className="w-3.5 h-3.5" />
@@ -553,18 +564,20 @@ export default function SingleProjectDetailsPage() {
                     </a>
                   ) : null}
 
-                  {project.apkDownloadUrl ? (
+                  {apkInfo.url ? (
                     <a
-                      href={project.apkDownloadUrl}
-                      download
-                      className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
+                      href={apkInfo.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      {...(apkInfo.isDirectFile ? { download: "" } : {})}
+                      className="px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                     >
-                      <Download className="w-3.5 h-3.5 text-indigo-600" />
+                      <Download className="w-3.5 h-3.5 text-emerald-600" />
                       <span>Download APK</span>
                     </a>
                   ) : null}
 
-                  {isOwner && (
+                  {canManage && (
                     <div className="ml-auto inline-flex items-center gap-2">
                       <Link
                         href={`/dashboard/add-project?edit=${project.id}`}
@@ -808,11 +821,11 @@ export default function SingleProjectDetailsPage() {
                       Project Links
                     </h3>
                     <div className="space-y-1.5">
-                      {project.liveUrl && (
+                      {liveHref && (
                         <a
-                          href={project.liveUrl}
+                          href={liveHref}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="flex items-center gap-2.5 p-2 bg-white hover:bg-slate-50 border border-slate-100 rounded-xl transition-all shadow-2xs group"
                         >
                           <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
@@ -821,18 +834,18 @@ export default function SingleProjectDetailsPage() {
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-bold text-slate-900 leading-tight">Live Website</p>
                             <p className="text-[11px] text-blue-600 truncate font-medium">
-                              {project.liveUrl}
+                              {liveHref}
                             </p>
                           </div>
                           <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-blue-600" />
                         </a>
                       )}
 
-                      {project.githubUrl && (
+                      {githubHref && (
                         <a
-                          href={project.githubUrl}
+                          href={githubHref}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="flex items-center gap-2.5 p-2 bg-white hover:bg-slate-50 border border-slate-100 rounded-xl transition-all shadow-2xs group"
                         >
                           <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
@@ -841,18 +854,18 @@ export default function SingleProjectDetailsPage() {
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-bold text-slate-900 leading-tight">GitHub Repository</p>
                             <p className="text-[11px] text-slate-500 truncate font-mono">
-                              {project.githubUrl.replace("https://", "")}
+                              {githubHref.replace(/^https?:\/\//, "")}
                             </p>
                           </div>
                           <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-slate-900" />
                         </a>
                       )}
 
-                      {project.videoUrl && (
+                      {videoHref && (
                         <a
-                          href={project.videoUrl}
+                          href={videoHref}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="flex items-center gap-2.5 p-2 bg-white hover:bg-slate-50 border border-slate-100 rounded-xl transition-all shadow-2xs group"
                         >
                           <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
@@ -861,7 +874,7 @@ export default function SingleProjectDetailsPage() {
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-bold text-slate-900 leading-tight">Video Demo</p>
                             <p className="text-[11px] text-indigo-600 truncate font-medium">
-                              {project.videoUrl}
+                              {videoHref}
                             </p>
                           </div>
                           <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-indigo-600" />
@@ -943,28 +956,26 @@ export default function SingleProjectDetailsPage() {
 
             {/* ════════════ TAB 3: DEMO VIDEO ════════════ */}
             {activeTab === "demo" && (
-              <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-xs text-center max-w-md mx-auto">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-2.5">
-                  <Video className="w-5 h-5" />
+              <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-xs space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h3 className="text-sm font-black text-slate-900">
+                      Demonstration Walkthrough
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Watch the project demo video directly below.
+                    </p>
+                  </div>
                 </div>
-                <h3 className="text-sm font-black text-slate-900 mb-1">
-                  Demonstration Walkthrough
-                </h3>
-                <p className="text-xs text-slate-500 mb-3 leading-relaxed">
-                  Watch the presentation recording detailing implementation logic, algorithmic design, and real-time responsiveness.
-                </p>
-                {project.videoUrl ? (
-                  <a
-                    href={project.videoUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs shadow-xs hover:bg-indigo-700 transition-all"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-white" />
-                    <span>Open Video in New Tab</span>
-                  </a>
+
+                {videoHref ? (
+                  <ProjectVideoPlayer
+                    videoUrl={project.videoUrl}
+                    title={`${project.title} — Demo Video`}
+                    autoPlay
+                  />
                 ) : (
-                  <div className="p-2.5 bg-slate-50 rounded-xl text-xs text-slate-500 font-medium">
+                  <div className="p-6 bg-slate-50 rounded-xl text-center text-xs text-slate-500 font-medium">
                     No video recording link was attached to this submission.
                   </div>
                 )}
@@ -978,7 +989,7 @@ export default function SingleProjectDetailsPage() {
                   Project Assets & Documentation
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {project.presentationPdfUrl && (
+                  {pdfHref && (
                     <div className="p-2.5 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center">
@@ -992,9 +1003,9 @@ export default function SingleProjectDetailsPage() {
                         </div>
                       </div>
                       <a
-                        href={project.presentationPdfUrl}
+                        href={pdfHref}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 text-[10px] font-bold hover:bg-slate-50"
                       >
                         View PDF
@@ -1002,7 +1013,7 @@ export default function SingleProjectDetailsPage() {
                     </div>
                   )}
 
-                  {project.githubUrl && (
+                  {githubHref && (
                     <div className="p-2.5 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center">
@@ -1016,9 +1027,9 @@ export default function SingleProjectDetailsPage() {
                         </div>
                       </div>
                       <a
-                        href={project.githubUrl}
+                        href={githubHref}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-bold hover:bg-black"
                       >
                         Inspect Repo
@@ -1070,7 +1081,7 @@ export default function SingleProjectDetailsPage() {
                     </p>
                     <h4 className="text-xs font-bold text-slate-900">{project.facultyGuide}</h4>
                     <p className="text-[10px] text-slate-500">
-                      {project.facultyDepartment || "Department of Computer Science & Engineering"}
+                      {project.facultyDepartment || OFFICIAL_ATTRIBUTION}
                     </p>
                   </div>
                 )}

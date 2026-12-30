@@ -118,6 +118,10 @@ export interface Project {
   galleryImages?: string[];
   stars?: number;
   views?: number;
+  ratingAvg?: number;
+  ratingCount?: number;
+  ratingSum?: number;
+  ratingCounts?: Record<string, number>;
   liveUrl?: string;
   githubUrl?: string;
   apkDownloadUrl?: string;

@@ -25,7 +25,7 @@ export default function ProjectReviewTimeline({
   status,
   projectId,
   updatedAt,
-  department = "Computer Science & Engineering",
+  department = "Department of Artificial Intelligence and Data Science, SMVITM",
   mentorName,
 }: ProjectReviewTimelineProps) {
   const [showDocket, setShowDocket] = useState(false);
